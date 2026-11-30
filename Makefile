@@ -150,6 +150,7 @@ klepton: openxr
 # The runner's libraries made to travel with it (a Mac without Homebrew): SDL3 copied beside it and
 # found there, and no library named by a build or Homebrew folder.
 SDL3_LIB = $$(brew --prefix)/opt/sdl3/lib/libSDL3.0.dylib
+ANGLE_BUILT = $(KLEPTON)/vendor/out/Release
 quest-libs:
 	cp -fL $(SDL3_LIB) $(BUILD)/quest/libSDL3.0.dylib
 	chmod u+w $(BUILD)/quest/libSDL3.0.dylib $(BUILD)/quest/libMoltenVK.dylib $(BUILD)/quest/libhalliday_openxr.dylib
@@ -157,8 +158,17 @@ quest-libs:
 	install_name_tool -change $(SDL3_LIB) @executable_path/libSDL3.0.dylib $(BUILD)/quest/klepton-runner
 	install_name_tool -id @rpath/libMoltenVK.dylib $(BUILD)/quest/libMoltenVK.dylib
 	install_name_tool -id @rpath/libhalliday_openxr.dylib $(BUILD)/quest/libhalliday_openxr.dylib
+	@# ANGLE (OpenGL ES on Metal, for apps that draw with OpenGL ES): built here from source when
+	@# it has been (the fork's angle-fetch, then gn with its release settings), else the fork's
+	@# prebuilt pair, pinned (tools/fetch-angle.sh). The runner loads it through KL_ANGLE_DIR.
+	if [ -f $(ANGLE_BUILT)/libGLESv2.dylib ]; then dir=$(ANGLE_BUILT); else tools/fetch-angle.sh && dir=reference/angle-prebuilt; fi; \
+		cp -f $$dir/libEGL.dylib $$dir/libGLESv2.dylib $(BUILD)/quest/ && echo "ANGLE from $$dir"
+	chmod u+w $(BUILD)/quest/libEGL.dylib $(BUILD)/quest/libGLESv2.dylib
+	install_name_tool -id @rpath/libEGL.dylib $(BUILD)/quest/libEGL.dylib
+	install_name_tool -id @rpath/libGLESv2.dylib $(BUILD)/quest/libGLESv2.dylib
 	tools/check-bundled-libs.sh $(BUILD)/quest
-	codesign --force --options runtime --sign "$(SIGN_ID)" $(BUILD)/quest/libSDL3.0.dylib $(BUILD)/quest/libMoltenVK.dylib $(BUILD)/quest/libhalliday_openxr.dylib
+	codesign --force --options runtime --sign "$(SIGN_ID)" $(BUILD)/quest/libSDL3.0.dylib $(BUILD)/quest/libMoltenVK.dylib $(BUILD)/quest/libhalliday_openxr.dylib \
+		$(BUILD)/quest/libEGL.dylib $(BUILD)/quest/libGLESv2.dylib
 	codesign --force --options runtime --entitlements app/QuestRunner-dev.entitlements --sign "$(SIGN_ID)" $(BUILD)/quest/klepton-runner
 
 # The unpacker for content a Quest app downloads packed (tools/unzl.c: OpenZL, Zstandard, xz): OpenZL

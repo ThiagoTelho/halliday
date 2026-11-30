@@ -209,6 +209,12 @@ beside MoltenVK (https://github.com/KhronosGroup/MoltenVK, Apache-2.0) and SDL3
 Mac needs neither installed. A build of Halliday without that step carries none of them. Klepton is MIT licensed (Copyright (c) 2026 Max
 Thomas); its own third-party notices are in its `third-party-licenses/`.
 
+Beside the runner, for Quest apps that draw with OpenGL ES: ANGLE
+(https://chromium.googlesource.com/angle/angle, BSD-3-Clause, Copyright The ANGLE Project
+Authors), `libEGL.dylib` and `libGLESv2.dylib`, at commit 25e721127e1c with the fork's
+`angle-patches/klepton.patch`: built from that source, or the fork's prebuilt pair from its
+v0.1.0 release (`tools/fetch-angle.sh`). Its licence is among the fork's `third-party-licenses/`.
+
 ## OpenZL
 
 https://github.com/facebook/openzl (Meta Platforms, Inc. and affiliates)

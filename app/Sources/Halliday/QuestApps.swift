@@ -25,6 +25,9 @@ struct QuestApp: Equatable, Sendable {
     let engine: String
     /// The library a NativeActivity runs, when the manifest names one.
     let nativeLibrary: String?
+    /// What it draws with, "gles" or "vulkan", as its runs have shown (`QuestApps.learnGraphics`);
+    /// nil until a run has said.
+    var graphics: String? = nil
     /// Its folder in Halliday's.
     let folder: URL
 
@@ -97,7 +100,25 @@ final class QuestApps: @unchecked Sendable {
               let d = try? JSONSerialization.jsonObject(with: data) as? [String: String],
               let package = d["package"], let name = d["name"] else { return nil }
         return QuestApp(package: package, name: name, version: d["version"] ?? "", engine: d["engine"] ?? "unknown",
-                        nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, folder: folder)
+                        nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, graphics: d["graphics"], folder: folder)
+    }
+
+    /// What an app draws with, from what its run just wrote (`latest.log`): Klepton logs each
+    /// OpenGL ES context an app makes (`[egl] context`) and each Vulkan instance
+    /// (`[vk] vkCreateInstance`). Kept in `app.json`, so the next run is started for it: OpenGL
+    /// ES apps need ANGLE (KL_GLFB), and Vulkan apps are left without it. Nothing is kept when a
+    /// run showed both or neither.
+    static func learnGraphics(_ app: QuestApp) {
+        guard let text = try? String(contentsOf: app.folder.appendingPathComponent("latest.log"), encoding: .utf8) else { return }
+        let gles = text.contains("  [egl] context "), vulkan = text.contains("  [vk] vkCreateInstance")
+        guard gles != vulkan else { return }
+        let found = gles ? "gles" : "vulkan"
+        let file = app.folder.appendingPathComponent("app.json")
+        guard found != app.graphics, let data = try? Data(contentsOf: file),
+              var d = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return }
+        d["graphics"] = found
+        try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+        log("[quest] \(app.name) draws with \(gles ? "OpenGL ES" : "Vulkan")")
     }
 
     /// What a binary manifest says, through the core: the summary's lines, and the text document.
@@ -215,7 +236,19 @@ final class QuestApps: @unchecked Sendable {
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("KL_") && $0.key != "XR_RUNTIME_JSON" }
         env["KL_VIEW"] = "1"
         env["KL_MOLTENVR"] = "1"
-        env["KL_GLFB"] = "0"
+        // OpenGL ES apps draw through ANGLE (Metal), carried beside the runner: without it they
+        // show nothing. On for an app not yet seen drawing with Vulkan (a run tells, then it's
+        // kept: `learnGraphics`); the fork's own settings for it (KL_GLFB_MTL: eye textures
+        // shared with Metal; no variable rasterization rate, whose layout the compositor doesn't
+        // undo).
+        if app.graphics != "vulkan", fm.fileExists(atPath: runtime.appendingPathComponent("libGLESv2.dylib").path) {
+            env["KL_GLFB"] = "1"
+            env["KL_GLFB_MTL"] = "1"
+            env["KL_VRR"] = "0"
+            env["KL_ANGLE_DIR"] = runtime.path
+        } else {
+            env["KL_GLFB"] = "0"
+        }
         env["KL_LIFECYCLE"] = "1"
         env["KL_ELF_TLSDESC"] = "1"
         // An app's own panels (its menus, as OpenXR quad layers) are drawn into its eye
@@ -286,6 +319,7 @@ final class QuestApps: @unchecked Sendable {
         process.standardError = output
         process.terminationHandler = { [weak self] p in
             try? output?.close()
+            Self.learnGraphics(app)
             self?.lock.lock()
             if self?.running?.process === p { self?.running = nil }
             self?.lock.unlock()

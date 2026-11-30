@@ -33,7 +33,7 @@ make test       # cargo tests
 make openxr       # Halliday's OpenXR runtime and its manifest in build/openxr/ (XR_RUNTIME_JSON=…)
 make openxr-check  # a client against the runtime through the real Khronos loader (reference/openxr-sdk)
 make openxr-metal-check  # a Metal OpenXR session drawing into Halliday (or halliday-probe game-host), which must run; FRAMES=n
-make klepton      # Quest apps: Klepton's runner (reference/klepton-moltenvr + tools/klepton-halliday.patch), the runtime and MoltenVK in build/quest/, then in the bundle (brew: pkgconf sdl3 vulkan-headers molten-vk)
+make klepton      # Quest apps: Klepton's runner (reference/klepton-moltenvr + tools/klepton-halliday.patch), the runtime, MoltenVK and ANGLE in build/quest/, then in the bundle (brew: pkgconf sdl3 vulkan-headers molten-vk)
 make unzl         # OpenZL's unpacker for Quest apps' packed downloads (tools/unzl.c + reference/openzl), into build/quest/, then in the bundle
 make vrclient   # Halliday's OpenVR runtime for Windows games (vrclient_x64.dll; rustup target add x86_64-pc-windows-msvc)
 make vr-modules  # the Windows OpenXR runtime (windows-openxr/, LLVM-MinGW + Vulkan headers: HALLIDAY_MINGW_BIN, VULKAN_SDK), its router and the native one; not part of `make` (without it: "The Halliday OpenXR module is not included in this build")
@@ -326,6 +326,17 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   (`FileBrowser.Mode.apps`, starting in Downloads) and comes back to Games, and `halliday --install-apk FILE` /
   `--quest-apps` / `--play-quest PACKAGE` do the same from a terminal. The runner is a child
   process, ended with Halliday. Klepton's settings (`KL_*`) are set in `QuestApps.launch`.
+  Apps that draw with OpenGL ES (most older Unity apps) need ANGLE, OpenGL ES on Metal, which
+  `make quest-libs` puts beside the runner: built from source in
+  `reference/klepton-moltenvr/vendor/out/Release` when it has been (the fork's `make
+  angle-fetch`, about 12 GB, then `gn gen` with `is_debug=false angle_enable_vulkan=false
+  angle_enable_swiftshader=false` and `autoninja … libEGL libGLESv2`; bootstrap depot_tools with
+  its `ensure_bootstrap` first; it needs full Xcode, Chromium's build calling `xcodebuild`), else the fork's prebuilt pair (`tools/fetch-angle.sh`, pinned to
+  its release's checksum and both libraries' fingerprints). `QuestApps.launch` turns it on
+  (`KL_GLFB`, `KL_GLFB_MTL`, `KL_VRR=0`, `KL_ANGLE_DIR`) for every app not yet seen drawing with
+  Vulkan; after each run `learnGraphics` reads `latest.log` (`[egl] context` or `[vk]
+  vkCreateInstance`) and keeps `"graphics"` in the app's `app.json`. Without ANGLE an OpenGL ES
+  app runs and sends frames, but they are one flat colour.
   **Nothing in Halliday or in the patch names an app, and nothing may:** an app is started
   through Klepton's general way in (`KL_UNTESTED`; a `NativeActivity`'s library from the
   manifest, `KL_NATIVE_ACTIVITY_LIB`), a fix found on one app is a general mechanism or a
