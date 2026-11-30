@@ -338,6 +338,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   Vulkan; after each run `learnGraphics` reads `latest.log` (`[egl] context` or `[vk]
   vkCreateInstance`) and keeps `"graphics"` in the app's `app.json`. Without ANGLE an OpenGL ES
   app runs and sends frames, but they are one flat colour.
+  ANGLE gives OpenGL ES 3.0 while Klepton describes 3.2, and Unity takes 3.2 for compute
+  shaders: it skinned on the GPU with shaders ANGLE can't compile and drew nothing on bones
+  (bodies and hands gone, their props floating). A Unity app is told 3.0
+  (`KL_GLES_VERSION=3.0` in `QuestApps.launch`; an app's `settings.json` may say otherwise);
+  Unreal on OpenGL ES needs 3.1.
   **Nothing in Halliday or in the patch names an app, and nothing may:** an app is started
   through Klepton's general way in (`KL_UNTESTED`; a `NativeActivity`'s library from the
   manifest, `KL_NATIVE_ACTIVITY_LIB`), a fix found on one app is a general mechanism or a

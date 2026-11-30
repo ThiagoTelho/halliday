@@ -249,6 +249,12 @@ final class QuestApps: @unchecked Sendable {
             env["KL_GLFB_MTL"] = "1"
             env["KL_VRR"] = "0"
             env["KL_ANGLE_DIR"] = runtime.path
+            // ANGLE gives OpenGL ES 3.0, but Klepton describes 3.2, and Unity takes 3.2 to mean
+            // compute shaders: it then skins on the GPU with shaders ANGLE can't compile, and
+            // nothing on bones is drawn (bodies, hands; their rigid props float alone). Told
+            // 3.0, Unity skins as it can here (measured 2026-11-30: arms back, no compute
+            // shader made, the same frame rate). Unreal on OpenGL ES needs 3.1: left as it is.
+            if app.engine == "Unity" { env["KL_GLES_VERSION"] = "3.0" }
         } else {
             env["KL_GLFB"] = "0"
         }
