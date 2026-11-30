@@ -30,6 +30,9 @@ struct QuestApp: Equatable, Sendable {
     var graphics: String? = nil
     /// Its folder in Halliday's.
     let folder: URL
+    /// What logs call it while apps are named by pseudonym ("Game 3": the third app installed;
+    /// `QuestApps.assignAlias`, `LogPrivacy`). Empty only before it has one.
+    var alias = ""
     /// Its data files installed (OBB expansion files, and loose data that came with them): how
     /// many and how large.
     var dataFiles = 0
@@ -103,11 +106,50 @@ final class QuestApps: @unchecked Sendable {
         try? String(format: "%.3f\n", level).write(to: volumeFile, atomically: true, encoding: .utf8)
     }
 
-    /// The apps installed, by name.
+    /// The apps installed, by name. Their names are given to `LogPrivacy` each time.
     static func installed() -> [QuestApp] {
         let fm = FileManager.default
         let folders = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return folders.compactMap { read($0) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let apps = folders.compactMap { read($0) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        LogPrivacy.know(apps)
+        return apps
+    }
+
+    // --- Pseudonyms ("Game N") ---
+
+    private static let aliasLock = NSLock()
+
+    /// The next pseudonym, never given before: one past both the counter kept beside the apps
+    /// (`Quest/next-alias`, shared by the app and the command line) and every number in use,
+    /// so a removed app's number isn't given to another (an old log would then point at the
+    /// wrong app).
+    static func assignAlias() -> String {
+        aliasLock.lock()
+        defer { aliasLock.unlock() }
+        let counter = folder.appendingPathComponent("next-alias")
+        let kept = (try? String(contentsOf: counter, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 1
+        let used = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .compactMap { read($0)?.alias }.compactMap { Int($0.split(separator: " ").last ?? "") }
+        let next = max(kept, (used.max() ?? 0) + 1, 1)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? "\(next + 1)\n".write(to: counter, atomically: true, encoding: .utf8)
+        return "Game \(next)"
+    }
+
+    /// Apps installed before pseudonyms existed get theirs, in the order they were installed
+    /// (their `app.json`'s creation).
+    static func assignAliases() {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let created = { (u: URL) in
+            (try? u.appendingPathComponent("app.json").resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+        }
+        for home in folders.filter({ read($0).map { $0.alias.isEmpty } == true }).sorted(by: { created($0) < created($1) }) {
+            let file = home.appendingPathComponent("app.json")
+            guard let data = try? Data(contentsOf: file), var d = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { continue }
+            d["alias"] = assignAlias()
+            try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+        }
     }
 
     private static func read(_ folder: URL) -> QuestApp? {
@@ -116,6 +158,7 @@ final class QuestApps: @unchecked Sendable {
               let package = d["package"], let name = d["name"] else { return nil }
         var app = QuestApp(package: package, name: name, version: d["version"] ?? "", engine: d["engine"] ?? "unknown",
                            nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, graphics: d["graphics"], folder: folder)
+        app.alias = d["alias"] ?? ""
         for file in dataFiles(in: app.dataFolder) {
             app.dataFiles += 1
             app.dataBytes += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -295,14 +338,12 @@ final class QuestApps: @unchecked Sendable {
         }
     }
 
-    /// What an app draws with, from what its run just wrote (`latest.log`): Klepton logs each
-    /// OpenGL ES context an app makes (`[egl] context`) and each Vulkan instance
-    /// (`[vk] vkCreateInstance`). Kept in `app.json`, so the next run is started for it: OpenGL
-    /// ES apps need ANGLE (KL_GLFB), and Vulkan apps are left without it. Nothing is kept when a
-    /// run showed both or neither.
-    static func learnGraphics(_ app: QuestApp) {
-        guard let text = try? String(contentsOf: app.folder.appendingPathComponent("latest.log"), encoding: .utf8) else { return }
-        let gles = text.contains("  [egl] context "), vulkan = text.contains("  [vk] vkCreateInstance")
+    /// What an app draws with, from what its run just printed (`RunOutput`, logs kept or not):
+    /// Klepton logs each OpenGL ES context an app makes (`[egl] context`) and each Vulkan
+    /// instance (`[vk] vkCreateInstance`). Kept in `app.json`, so the next run is started for
+    /// it: OpenGL ES apps need ANGLE (KL_GLFB), and Vulkan apps are left without it. Nothing is
+    /// kept when a run showed both or neither.
+    static func learnGraphics(_ app: QuestApp, gles: Bool, vulkan: Bool) {
         guard gles != vulkan else { return }
         let found = gles ? "gles" : "vulkan"
         let file = app.folder.appendingPathComponent("app.json")
@@ -357,6 +398,8 @@ final class QuestApps: @unchecked Sendable {
     /// off the main thread.
     func install(_ url: URL) throws -> [Installed] {
         let fm = FileManager.default
+        // Apps installed before pseudonyms existed take theirs first, in their order.
+        Self.assignAliases()
         var isFolder: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isFolder) else { throw QuestError.unpack("the file isn't there") }
         let ext = url.pathExtension.lowercased()
@@ -426,7 +469,7 @@ final class QuestApps: @unchecked Sendable {
         for apk in apks.sorted(by: { size($0) > size($1) }) {
             do {
                 guard let app = try installAPK(apk, skipping: Set(done.map(\.app.package))) else {
-                    log("[quest] \(apk.lastPathComponent): a part of an app already installed from the same place, left out")
+                    log("[quest] an APK of a package already installed from the same place (a part of it) left out")
                     continue
                 }
                 let added = try addData(Self.findData(for: app.package, under: dataRoot, deep: deep), to: app)
@@ -434,7 +477,7 @@ final class QuestApps: @unchecked Sendable {
             } catch {
                 // One file of a bundle that isn't an app (a part Halliday can't read) doesn't
                 // undo the app installed from it.
-                log("[quest] \(apk.lastPathComponent) not installed: \(error)")
+                log("[quest] an APK not installed: \(error)")
                 firstError = firstError ?? error
             }
         }
@@ -493,11 +536,18 @@ final class QuestApps: @unchecked Sendable {
         try fm.moveItem(at: payload, to: home.appendingPathComponent("payload"))
         try fm.copyItem(at: apk, to: home.appendingPathComponent("app.apk"))
         let name = Self.displayName(package: package, file: apk)
-        let facts = ["package": package, "name": name, "version": version, "engine": engine, "native": native]
+        // An app installed again keeps its pseudonym.
+        let alias = Self.read(home)?.alias ?? ""
+        let facts = ["package": package, "name": name, "version": version, "engine": engine, "native": native,
+                     "alias": alias.isEmpty ? Self.assignAlias() : alias]
         try JSONSerialization.data(withJSONObject: facts, options: [.prettyPrinted, .sortedKeys])
             .write(to: home.appendingPathComponent("app.json"))
-        return QuestApp(package: package, name: name, version: version, engine: engine,
-                        nativeLibrary: native.isEmpty ? nil : native, folder: home)
+        var app = QuestApp(package: package, name: name, version: version, engine: engine,
+                           nativeLibrary: native.isEmpty ? nil : native, folder: home)
+        app.alias = facts["alias"] ?? ""
+        // Known to the logs before any line about it.
+        LogPrivacy.know([app])
+        return app
     }
 
     /// Removes an app and everything it kept.
@@ -631,26 +681,34 @@ final class QuestApps: @unchecked Sendable {
         // This app's own settings last: they may change any of the above.
         for (name, value) in settings.runner where name.hasPrefix("KL_") { env[name] = value }
         let toHeadset = !(env["KL_AUDIO_DEVICE_UID"] ?? "").isEmpty
+        // A crash's report reaches Halliday with the rest of what it prints, not a copy of its
+        // own in /tmp (Klepton's default: readable by anyone on the Mac, and unfiltered).
+        env["KL_CRASH_LOG"] = ""
         let process = Process()
         process.executableURL = runtime.appendingPathComponent("klepton-runner")
         process.arguments = ["game/lib/arm64-v8a"]
         process.currentDirectoryURL = work
         process.environment = env
-        // What it says goes to a file beside the app, the newest run only.
+        // What it prints comes through Halliday (`RunOutput`): into a file beside the app, the
+        // newest run only, as the logs allow (none while they are off; apps by pseudonym).
         let logFile = app.folder.appendingPathComponent("latest.log")
-        fm.createFile(atPath: logFile.path, contents: nil)
-        let output = FileHandle(forWritingAtPath: logFile.path)
-        process.standardOutput = output
-        process.standardError = output
+        try? fm.removeItem(at: logFile)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        let output = RunOutput(pipe: pipe, file: LogPrivacy.logsOn ? logFile : nil)
         process.terminationHandler = { [weak self] p in
-            try? output?.close()
-            Self.learnGraphics(app)
+            // What it printed last, before its end is told.
+            output.finish()
+            Self.learnGraphics(app, gles: output.sawGLES, vulkan: output.sawVulkan)
             self?.lock.lock()
             if self?.running?.process === p { self?.running = nil }
+            self?.failures[app.package] = output.lastFailure
             self?.lock.unlock()
             ended(p.terminationStatus)
         }
         try process.run()
+        output.start()
         lock.lock()
         running = (app.package, process)
         playsToHeadset = toHeadset
@@ -665,20 +723,10 @@ final class QuestApps: @unchecked Sendable {
         if process?.isRunning == true { process?.terminate() }
     }
 
-    /// Why an app gave up, from the end of what it printed: the last line that says something
-    /// failed, without the logger's prefix.
-    static func lastFailure(in log: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: log) else { return nil }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > 16_384 ? size - 16_384 : 0)
-        let text = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
-        for line in text.split(separator: "\n").reversed() {
-            if let r = line.range(of: "failed: ") { return String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces) }
-            if let r = line.range(of: "FAIL: ") { return String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces) }
-        }
-        return nil
-    }
+    /// Why an app's last run gave up: the last line it printed that says something failed,
+    /// without the logger's prefix (`RunOutput.lastFailure`).
+    func failure(of package: String) -> String? { lock.lock(); defer { lock.unlock() }; return failures[package] }
+    private var failures: [String: String] = [:]
 
     /// What an install did, in a sentence.
     static func describe(_ done: Installed) -> String {
@@ -708,13 +756,83 @@ final class QuestApps: @unchecked Sendable {
     }
 
     static func listCommand() {
+        assignAliases()
         let apps = installed()
         if apps.isEmpty { print("No Quest apps installed (halliday --install-apk FILE.apk|.obb|.zip).") }
         for app in apps {
             let data = app.dataFiles > 0 ? " · data \(ByteCountFormatter.string(fromByteCount: app.dataBytes, countStyle: .file))"
                 : app.needsData ? " · needs its data file (.obb)" : ""
-            print("\(app.name) \(app.version) · \(app.package) · \(app.engine)\(data)\(app.canStart ? "" : " · no way to start it yet")")
+            print("\(app.name) \(app.version) · \(app.package) · \(app.engine)\(data) · \(app.alias) in logs\(app.canStart ? "" : " · no way to start it yet")")
         }
         print(runtimeFolder == nil ? "Klepton's runner isn't in this build (make klepton)." : "Runner: \(runtimeFolder!.path)")
+    }
+}
+
+/// What a Quest app's runner prints, read as it comes: written to the run's log (each line as
+/// `LogPrivacy` allows, nothing without a file), and what Halliday needs from it kept in memory
+/// whether or not a log is written: what the app draws with, and the last failure it reported.
+final class RunOutput: @unchecked Sendable {
+    private let pipe: Pipe
+    private let file: FileHandle?
+    private let lock = NSLock()
+    private let done = DispatchSemaphore(value: 0)
+    private var gles = false, vulkan = false, failure: String?
+
+    init(pipe: Pipe, file: URL?) {
+        self.pipe = pipe
+        if let file {
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            self.file = FileHandle(forWritingAtPath: file.path)
+        } else {
+            self.file = nil
+        }
+    }
+
+    var sawGLES: Bool { lock.lock(); defer { lock.unlock() }; return gles }
+    var sawVulkan: Bool { lock.lock(); defer { lock.unlock() }; return vulkan }
+    var lastFailure: String? { lock.lock(); defer { lock.unlock() }; return failure }
+
+    /// Reads until the runner (and anything it started) closes its output, on a thread of its own.
+    func start() {
+        let thread = Thread { [self] in
+            let input = pipe.fileHandleForReading
+            var pending = Data()
+            while true {
+                let chunk = input.availableData
+                if chunk.isEmpty { break }
+                pending.append(chunk)
+                guard let last = pending.lastIndex(of: 10) else { continue }
+                take(pending[pending.startIndex...last])
+                pending = Data(pending[(last + 1)...])
+            }
+            if !pending.isEmpty { take(pending) }
+            try? file?.close()
+            done.signal()
+        }
+        thread.name = "quest-output"
+        thread.start()
+    }
+
+    /// Waits (a moment at most) for what was printed before the end.
+    func finish() { _ = done.wait(timeout: .now() + 2) }
+
+    private func take(_ data: Data) {
+        let text = String(decoding: data, as: UTF8.self)
+        var written = ""
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.contains("  [egl] context ") { lock.lock(); gles = true; lock.unlock() }
+            if line.contains("  [vk] vkCreateInstance") { lock.lock(); vulkan = true; lock.unlock() }
+            for marker in ["failed: ", "FAIL: "] {
+                if let r = line.range(of: marker) {
+                    let why = LogPrivacy.redact(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces))
+                    lock.lock(); failure = why; lock.unlock()
+                }
+            }
+            if file != nil { written += LogPrivacy.redact(String(line)) + "\n" }
+        }
+        if let file, !written.isEmpty {
+            // The split leaves one empty piece after the last newline.
+            try? file.write(contentsOf: Data(written.dropLast(text.hasSuffix("\n") ? 1 : 0).utf8))
+        }
     }
 }

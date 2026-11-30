@@ -2761,9 +2761,11 @@ if !open, passthroughForVideo {
     /// Shows a short message in VR for a few seconds (and logs it).
     /// `kind`: information, a warning (something couldn't be done), or progress (a spinner, until
     /// the next notice or `seconds`). `action`: a button on the notice for the way forward.
+    /// `logged`: what the log says instead of the text, when the text names something the log
+    /// mustn't (a file chosen by the user).
     func notify(_ text: String, symbol: String? = nil, kind: NoticePanel.Kind = .info,
-                action: (title: String, run: () -> Void)? = nil, seconds: Double? = nil) {
-        log("[notice] \(text)")
+                action: (title: String, run: () -> Void)? = nil, seconds: Double? = nil, logged: String? = nil) {
+        log("[notice] \(logged ?? text)")
         guard let notice else { return }
         notice.show(text, symbol: symbol, kind: kind, action: action)
         notice.place(head: currentHead, distance: overlayDistance(0.95), below: 13)
@@ -4448,7 +4450,10 @@ if !open, passthroughForVideo {
     /// beside it: the second copy is then skipped as already there).
     private func installQuestApp(_ file: URL) {
         questInstalls.append(file)
-        notify("Installing \(file.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 600)
+        // Its file's name says nothing in the log: it may name the app before Halliday knows
+        // which app it is (`LogPrivacy`).
+        notify("Installing \(file.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 600,
+               logged: "Installing a .\(file.pathExtension.lowercased()) file")
         guard !questInstalling else { return }
         questInstalling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.installQueuedQuestApps() }
@@ -4466,6 +4471,7 @@ if !open, passthroughForVideo {
         }
         Task.detached(priority: .userInitiated) {
             var said: [String] = []
+            var saidInLog: [String] = []
             var packages: Set<String> = []
             var failed = false
             for file in files {
@@ -4475,12 +4481,16 @@ if !open, passthroughForVideo {
                         log("[quest] installed \(done.onlyData ? "data for " : "")\(app.name) \(app.version) (\(app.package), \(app.engine)); "
                             + "\(app.dataFiles) data file(s), \(done.dataAdded) bytes added")
                         // A data file the APK beside it already brought adds nothing and says nothing.
-                        if !(done.onlyData && done.dataAdded == 0 && packages.contains(app.package)) { said.append(QuestApps.describe(done)) }
+                        if !(done.onlyData && done.dataAdded == 0 && packages.contains(app.package)) {
+                            said.append(QuestApps.describe(done))
+                            saidInLog.append(QuestApps.describe(done))
+                        }
                         packages.insert(app.package)
                     }
                 } catch {
-                    log("[quest] install of \(file.lastPathComponent) failed: \(error)")
+                    log("[quest] install of a .\(file.pathExtension.lowercased()) file failed: \(error)")
                     said.append("\(file.lastPathComponent): \(error)")
+                    saidInLog.append("a .\(file.pathExtension.lowercased()) file: \(error)")
                     failed = true
                 }
             }
@@ -4488,7 +4498,8 @@ if !open, passthroughForVideo {
                 GameLibrary.shared.refresh()
                 let text = said.joined(separator: "\n")
                 self.companion?.model.notice = text
-                self.notify(text, symbol: failed ? "exclamationmark.triangle" : "gamecontroller", seconds: 8)
+                self.notify(text, symbol: failed ? "exclamationmark.triangle" : "gamecontroller", seconds: 8,
+                            logged: saidInLog.joined(separator: "\n"))
                 self.installQueuedQuestApps()
             }
         }
@@ -4532,7 +4543,7 @@ if !open, passthroughForVideo {
                     log("[quest] \(app.name) ended (status \(status)); its log: \(logFile.path)")
                     // An app that gave up says why in what it printed: shown, and kept on its card.
                     guard status != 0, status != 15 else { return }
-                    let why = QuestApps.lastFailure(in: logFile) ?? "It stopped (status \(status)); its log says more."
+                    let why = QuestApps.shared.failure(of: app.package) ?? "It stopped (status \(status))\(LogPrivacy.logsOn ? "; its log says more" : "")."
                     GameLibrary.shared.recordLaunch(exe: app.name, minutes: nil, problem: why)
                     GameLibrary.shared.refresh()
                     self.notify("\(app.name) stopped: \(why)", symbol: "exclamationmark.triangle")
@@ -5063,8 +5074,11 @@ final class PreviewWindow: NSWindow {
     }
 }
 
+/// A line in Halliday's log: nothing while logs are off, and apps named by their pseudonyms
+/// while that is on (`LogPrivacy`).
 func log(_ s: String) {
-    print(s)
+    guard LogPrivacy.logsOn else { return }
+    print(LogPrivacy.redact(s))
     fflush(stdout)
 }
 

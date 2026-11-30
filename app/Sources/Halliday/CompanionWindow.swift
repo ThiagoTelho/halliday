@@ -618,8 +618,46 @@ private struct OverviewPane: View {
                     .controlSize(.large)
             }
         } }
+        LogsCard()
         Text("Halliday keeps running in the headset with this window closed: click Halliday in the Dock (or Window > Companion) to open it again. Drop an .apk file (or its .obb, or a .zip holding them) anywhere here to install it.")
             .font(.callout).foregroundStyle(.secondary)
+    }
+}
+
+/// What Halliday's logs keep (`LogPrivacy`): whether they are written at all, and whether apps
+/// are named in them or only by pseudonym.
+private struct LogsCard: View {
+    @State private var keep = LogPrivacy.logsOn
+    @State private var pseudonyms = LogPrivacy.pseudonyms
+    @State private var confirmingOff = false
+    var body: some View {
+        CompanionCard(title: "Logs") {
+            Toggle(isOn: Binding(get: { keep }, set: { on in if on { keep = true; LogPrivacy.setLogsOn(true) } else { confirmingOff = true } })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Keep logs")
+                    Text("What Halliday and the apps it runs do, written on this Mac only, for finding out what went wrong. Nothing is sent anywhere.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            Toggle(isOn: Binding(get: { pseudonyms }, set: { pseudonyms = $0; LogPrivacy.setPseudonyms($0) })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Hide app names in logs")
+                    Text("Apps are Game 1, Game 2… in the order they were installed (Apps shows which is which), so a log can be shared without saying what you play.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .disabled(!keep)
+            if keep {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([LogPrivacy.halliday]) } label: { Label("Show the log", systemImage: "doc.text.magnifyingglass") }
+            }
+        }
+        .confirmationDialog("Stop keeping logs?", isPresented: $confirmingOff) {
+            Button("Stop and delete them", role: .destructive) { keep = false; LogPrivacy.setLogsOn(false) }
+        } message: {
+            Text("Halliday's log and the logs of the apps' last runs are deleted, and nothing is written until you turn this on again. Without them, a problem is harder to find.")
+        }
     }
 }
 
@@ -788,6 +826,9 @@ private struct AppsPane: View {
                         Text(app.name)
                         Text(app.canStart ? "Version \(app.version.isEmpty ? "unknown" : app.version) · \(app.engine)" : "Halliday can't start this kind of app yet")
                             .font(.callout).foregroundStyle(app.canStart ? Color.secondary : Color.orange)
+                        if !app.alias.isEmpty, LogPrivacy.pseudonyms {
+                            Text("\(app.alias) in logs").font(.callout).foregroundStyle(.secondary)
+                        }
                         if app.dataFiles > 0 {
                             Text("Data \(ByteCountFormatter.string(fromByteCount: app.dataBytes, countStyle: .file))").font(.callout).foregroundStyle(.secondary)
                         } else if app.needsData {
