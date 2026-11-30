@@ -836,6 +836,12 @@ private struct AppsPane: View {
                         }
                     }
                     Spacer()
+                    Toggle("Internet", isOn: Binding(get: { app.online }, set: { on in
+                        app.setNetwork(on)
+                        model.rescan()
+                    }))
+                    .toggleStyle(.switch)
+                    .help("Its own sign-in and downloads, as on a headset. Off, it plays offline. Meta's own services stay out of reach either way: there is no Meta account here.")
                     if app.canStart, model.status.onHeadset { Button("Play") { model.onPlay?(app) } }
                     Button("Settings…") { editing = app }
                     Button("Show files") { NSWorkspace.shared.open(app.folder) }
@@ -922,7 +928,7 @@ private struct AppSettingsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Settings for \(app.name)").font(.title3.weight(.semibold))
-            Text("Only what this app needs that others don't. \"network\": true or false lets its player use the network or not; \"runner\" holds settings for the player itself, each a name and a value in quotes.")
+            Text("Only what this app needs that others don't. \"network\": false keeps it off the internet (it is online otherwise, as on a headset); \"runner\" holds settings for the player itself, each a name and a value in quotes.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))

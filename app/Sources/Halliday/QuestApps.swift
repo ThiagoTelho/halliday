@@ -40,6 +40,8 @@ struct QuestApp: Equatable, Sendable {
     /// Its manifest says its content isn't in the package (Unreal's `bPackageDataInsideApk`
     /// false): it can't start without its data file. Unity says nothing of the kind.
     var needsData = false
+    /// Whether its player goes online (`settings.json`'s `"network"` isn't false).
+    var online = true
 
     /// Where its data files are kept: where Android keeps them, `/sdcard/Android/obb/<package>`
     /// (the runner's `/sdcard` is `userdata`). `QuestApps.prepareData` shows them in `obb` too.
@@ -57,14 +59,27 @@ struct QuestApp: Equatable, Sendable {
 
     /// What this app needs that others don't, from `settings.json` in its folder (the user's, or
     /// written while finding out why an app misbehaves; a reinstall keeps it):
-    /// `"network"`: true or false, whether its player may reach the network itself (without it:
-    /// yes for an app with a web interface of its own, which fetches what it plays; no otherwise);
+    /// `"network"`: false keeps its player off the internet (its sign-in and downloads with it);
+    /// without it, or true, it goes online as on a headset (Meta's own hosts aside: `launch`);
     /// `"runner"`: settings for Klepton's runner, by name (`{"KL_VK_TARGET_VIEWS_AS_ARRAY": "1"}`
     /// for an app whose menus come out as flat sheets, for one), on top of Halliday's own.
     var settings: (network: Bool?, runner: [String: String]) {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("settings.json")),
               let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (nil, [:]) }
         return (d["network"] as? Bool, d["runner"] as? [String: String] ?? [:])
+    }
+
+    /// Whether its player may go online (the companion's switch): `"network"` in its
+    /// `settings.json`, the file's other settings kept. Online is the default, so on removes it.
+    func setNetwork(_ on: Bool) {
+        let file = folder.appendingPathComponent("settings.json")
+        var d = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if on { d.removeValue(forKey: "network") } else { d["network"] = false }
+        if d.isEmpty {
+            try? FileManager.default.removeItem(at: file)
+        } else if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: file)
+        }
     }
 }
 
@@ -159,6 +174,7 @@ final class QuestApps: @unchecked Sendable {
         var app = QuestApp(package: package, name: name, version: d["version"] ?? "", engine: d["engine"] ?? "unknown",
                            nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, graphics: d["graphics"], folder: folder)
         app.alias = d["alias"] ?? ""
+        app.online = app.settings.network != false
         for file in dataFiles(in: app.dataFolder) {
             app.dataFiles += 1
             app.dataBytes += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -654,10 +670,19 @@ final class QuestApps: @unchecked Sendable {
         // XR_FB_space_warp by name: some players stop without it, and one that gets it is
         // refused its motion-vector swapchain and draws every frame itself.
         env["KL_XR_SPACE_WARP"] = "1"
-        // The network, for the player itself: an app with a web interface of its own fetches
-        // what it plays; the others stay offline unless their settings say otherwise.
+        // The internet, for the player itself, as on a headset: apps sign in to their own
+        // accounts and download their content. Off for an app whose settings say so (the
+        // companion's switch): then no name resolves and no connection is made. Meta's own hosts
+        // never resolve (KL_NET_NO_META: oculus.com, oculuscdn.com, facebook.com, facebook.net,
+        // fbcdn.net, meta.com): there is no Meta account here, the player is Klepton's stand-in
+        // offline user, and an app would send that made-up user to Meta with its analytics and
+        // leaderboard requests. An app's settings may lift it ("runner": {"KL_NET_NO_META": "0"}).
         let settings = app.settings
-        if !(settings.network ?? app.hasWebInterface) { env["KL_NET_OFFLINE"] = "1" }
+        if settings.network == false {
+            env["KL_NET_OFFLINE"] = "1"
+        } else {
+            env["KL_NET_NO_META"] = "1"
+        }
         // What the app's other half handed over (`kl_jni_appsession.c` in the patch).
         if let session { env["KL_APP_SESSION"] = session.path }
         if let extras { env["KL_APP_EXTRAS"] = extras.path }

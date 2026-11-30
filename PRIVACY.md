@@ -100,6 +100,12 @@ on your Mac.
   download against it); it keeps none of what passes. Content you download in such an app is
   fetched by Halliday from the addresses the app gives, into that app's folder. This happens
   only while you have such an app open.
+- **Quest apps go online themselves**, as they would on a headset: an app signs in to its own
+  accounts, downloads its content and plays online with its own servers. These connections are
+  the app's, made by its player, not Halliday's. Meta's own services (oculus.com, meta.com,
+  facebook.com and their content hosts) are kept out of reach: Halliday has no Meta account, and
+  an app would otherwise send them the stand-in user it is given. The companion's Apps has an
+  Internet switch for each app: off, that app plays offline and reaches nothing.
 - **Extensions** you install (docs/extensions.md) are code from their authors, not Halliday's.
   One runs sealed off from your Mac: it answers its app's own calls, and the only connection it
   can ask Halliday to make is a download into that app's folder, from the hosts its manifest

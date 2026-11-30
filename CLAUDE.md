@@ -363,7 +363,10 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   through Klepton's general way in (`KL_UNTESTED`; a `NativeActivity`'s library from the
   manifest, `KL_NATIVE_ACTIVITY_LIB`), a fix found on one app is a general mechanism or a
   switch (`KL_XR_SPACE_WARP`, on for all), and what only one app needs is a setting in that
-  app's own folder (`settings.json`: `"network"`, and `"runner"`, a dictionary of `KL_*`
+  app's own folder (`settings.json`: `"network"` (false keeps it offline, `KL_NET_OFFLINE`; apps
+  are online otherwise, as on a headset, since 2026-11-30, with Meta's own hosts refused,
+  `KL_NET_NO_META`: there is no Meta account, and the player is Klepton's stand-in offline
+  user; the companion's per-app Internet switch writes it), and `"runner"`, a dictionary of `KL_*`
   settings; `QuestApp.settings`), never a table in the code; what one app needs that is code
   (its own plugins, how its player is told what to play) is an **extension** for it, outside
   Halliday's source (below). A person's apps are theirs to
