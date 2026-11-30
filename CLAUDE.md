@@ -76,8 +76,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   library validation off: the local identity has no Team ID). A release (`make release`) signs
   every Mach-O again with the Developer ID found in the keychain (never named in the repo),
   hardened and timestamped; the runner then gets `app/QuestRunner.entitlements` (unsigned
-  executable memory only). `make quest-libs` (part of `make klepton`)
-  puts SDL3 beside the runner (`@executable_path`) and names the libraries `@rpath`;
+  executable memory only). `make quest-libs` (part of `make klepton`, and of every
+  `make` once the runner is there: beside a runtime older than the app's side of the bridge an
+  app plays but never shows) puts the current OpenXR runtime and SDL3 beside the runner (`@executable_path`) and names the libraries `@rpath`;
   `tools/collect-licenses.sh` (the app rule) puts the licence of everything the bundle carries in
   `Contents/Resources/Licenses/` (libusb's LGPL, the crates', Klepton's, SDL3's, MoltenVK's,
   OpenZL's, Zstandard's, LZ4's; `make release` refuses a bundle without them; keep it and

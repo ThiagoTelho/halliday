@@ -3,6 +3,8 @@
 
 BUILD      := build
 APP        := $(BUILD)/Halliday.app
+# What the Quest runtime's OpenXR library is built from: the app bundle is made again when it changes.
+QUEST_RUNTIME_SOURCES = $(if $(wildcard $(BUILD)/quest/klepton-runner),$(wildcard core/halliday-openxr/src/* core/halliday-openxr/build.rs core/halliday-bridge/src/*))
 CORE_LIB   := core/target/release/libhalliday_core.a
 # A synced checkout can contain Finder conflict copies ("Name 2.swift"). Only
 # versioned sources are part of a build; an accidental copy cannot define a type twice.
@@ -67,7 +69,7 @@ $(BUILD)/halliday: $(SWIFT_SRCS) $(CORE_LIB) $(SPARKLE) core/halliday-core/inclu
 		-framework AppKit -framework Metal -framework QuartzCore -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework ApplicationServices -framework WebKit -framework AVFoundation -framework CoreGraphics -framework IOKit -framework CoreFoundation -framework Security \
 		$(SWIFT_SRCS) -o $@
 
-$(APP): $(BUILD)/halliday $(VRCLIENT) LICENSE THIRD-PARTY.md tools/collect-licenses.sh app/Info.plist app/Resources/webxr-bridge.js app/Resources/video-finder.js app/Resources/AppIcon.icns app/Halliday-dev.entitlements docs/extensions.md $(wildcard extensions/example/*) $(wildcard app/Resources/fsr1/*) $(wildcard app/Resources/amd-optical-flow/*) $(wildcard app/Resources/spacewarp/*)
+$(APP): $(BUILD)/halliday $(VRCLIENT) LICENSE THIRD-PARTY.md tools/collect-licenses.sh app/Info.plist app/Resources/webxr-bridge.js app/Resources/video-finder.js app/Resources/AppIcon.icns app/Halliday-dev.entitlements docs/extensions.md $(wildcard extensions/example/*) $(wildcard app/Resources/fsr1/*) $(wildcard app/Resources/amd-optical-flow/*) $(wildcard app/Resources/spacewarp/*) $(QUEST_RUNTIME_SOURCES)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp app/Info.plist $(APP)/Contents/Info.plist
 	cp app/Resources/webxr-bridge.js app/Resources/video-finder.js app/Resources/AppIcon.icns $(APP)/Contents/Resources/
@@ -78,8 +80,10 @@ $(APP): $(BUILD)/halliday $(VRCLIENT) LICENSE THIRD-PARTY.md tools/collect-licen
 	cp docs/extensions.md $(APP)/Contents/Resources/extensions.md
 	rm -rf $(APP)/Contents/Resources/extension-example && cp -R extensions/example $(APP)/Contents/Resources/extension-example
 	cp $(VRCLIENT) $(APP)/Contents/Resources/vrclient_x64.dll
-	@# Quest apps' runtime (Klepton's runner, the OpenXR runtime, MoltenVK), when `make klepton` built it.
-	if [ -d $(BUILD)/quest ]; then mkdir -p $(APP)/Contents/Resources/quest && cp -f $(BUILD)/quest/* $(APP)/Contents/Resources/quest/; fi
+	@# Quest apps' runtime (Klepton's runner, the OpenXR runtime, MoltenVK, ANGLE), when `make klepton`
+	@# built it, its OpenXR runtime built again first: the runner beside a runtime older than the app's
+	@# side of the bridge plays, but the app never takes it for a game (2026-11-30, after PR #18).
+	if [ -x $(BUILD)/quest/klepton-runner ]; then $(MAKE) quest-libs && mkdir -p $(APP)/Contents/Resources/quest && cp -f $(BUILD)/quest/* $(APP)/Contents/Resources/quest/; fi
 	@# The licences of everything the bundle carries (THIRD-PARTY.md says what each is).
 	tools/collect-licenses.sh $(APP)/Contents/Resources/Licenses
 	@# Sparkle, without its XPC services (only sandboxed apps need them), each part signed inside out.
@@ -151,7 +155,8 @@ klepton: openxr
 # found there, and no library named by a build or Homebrew folder.
 SDL3_LIB = $$(brew --prefix)/opt/sdl3/lib/libSDL3.0.dylib
 ANGLE_BUILT = $(KLEPTON)/vendor/out/Release
-quest-libs:
+quest-libs: openxr
+	cp -f $(BUILD)/openxr/libhalliday_openxr.dylib $(BUILD)/quest/
 	cp -fL $(SDL3_LIB) $(BUILD)/quest/libSDL3.0.dylib
 	chmod u+w $(BUILD)/quest/libSDL3.0.dylib $(BUILD)/quest/libMoltenVK.dylib $(BUILD)/quest/libhalliday_openxr.dylib
 	install_name_tool -id @executable_path/libSDL3.0.dylib $(BUILD)/quest/libSDL3.0.dylib
