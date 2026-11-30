@@ -152,7 +152,8 @@ floor's height and the headset's brightness.
 </p>
 
 **Quest apps** install from an `.apk` file (open it in Files, or drop it on the companion window)
-and appear in Games. They run through Klepton's runner on Halliday's own OpenXR runtime, with the
+and appear in Games. A large app's data file (`.obb`) comes with it when it lies beside the APK,
+or installs on its own the same way, and a `.zip` or `.xapk` holding both installs in one go. They run through Klepton's runner on Halliday's own OpenXR runtime, with the
 Sense controllers as their hands, passthrough behind their scene, and the panel's full
 resolution. An app whose interface is a web page inside its package opens as that page in
 Halliday's browser, and starts its VR part from there.

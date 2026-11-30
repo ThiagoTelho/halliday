@@ -325,7 +325,22 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   (`GameEntry.quest`), an `.apk` opened in Files installs, Games' plus button (and its empty
   state's "Install an app") opens the file browser on folders and `.apk` files only
   (`FileBrowser.Mode.apps`, starting in Downloads) and comes back to Games, and `halliday --install-apk FILE` /
-  `--quest-apps` / `--play-quest PACKAGE` do the same from a terminal. The runner is a child
+  `--quest-apps` / `--play-quest PACKAGE` do the same from a terminal.
+  `QuestApps.install` takes an `.apk`, an app's data file (`.obb`, named
+  `main|patch.<versionCode>.<package>.obb`, for an app already installed), a `.zip` or `.xapk`
+  holding an APK (its names checked from the archive's own directory, `zipNames`, before
+  anything is unpacked: no absolute or `..` path), or a folder holding one. Data files
+  (`findData`: `*.<package>.obb` beside the APK, and the whole of a `<package>/` or
+  `Android/obb/<package>/` folder there) are copied (cloned on the same disk) into
+  `userdata/Android/obb/<package>/`, where Android keeps them (the runner's `/sdcard` is
+  `userdata`); a newer `main` replaces the old one. Before each run `prepareData` links them into
+  `userdata/obb`, which is what Klepton answers for `Context.getObbDir()` (Unity), and an Unreal
+  app gets `KL_GUEST_OBB=Android/obb/<package>`. An Unreal app whose manifest says its content
+  is outside the package (`bPackageDataInsideApk` false) and has none is flagged (`needsData`:
+  the companion's row, a notice at Play); Unity has no such marker. Installs run one at a time,
+  APKs before data files (`AppDelegate.installQuestApp`: files dropped together arrive one by
+  one). To try installs without touching the real folder: `CFFIXED_USER_HOME=DIR halliday
+  --install-apk FILE` (the runner's bridge still follows `HOME`). The runner is a child
   process, ended with Halliday. Klepton's settings (`KL_*`) are set in `QuestApps.launch`.
   Apps that draw with OpenGL ES (most older Unity apps) need ANGLE, OpenGL ES on Metal, which
   `make quest-libs` puts beside the runner: built from source in

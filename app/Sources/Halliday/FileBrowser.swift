@@ -23,8 +23,9 @@ final class FileBrowser: VRPanel {
 
     /// What the panel lists: videos only, or every file.
     enum Mode {
-        /// Videos and folders; every file; or folders and Android app files (`.apk`), to
-        /// choose one to install (from Games).
+        /// Videos and folders; every file; or folders and Android app files (`.apk`, an app's
+        /// data file `.obb`, a `.zip` or `.xapk` holding an APK), to choose one to install
+        /// (from Games).
         case videos, files, apps
         var folderKey: String { ["fileBrowserFolder", "filesFolder", "appsFolder"][self == .videos ? 0 : self == .files ? 1 : 2] }
     }
@@ -236,7 +237,9 @@ final class FileBrowser: VRPanel {
             if v.isDirectory == true, v.isPackage != true {
                 list.append(Entry(url: item, name: item.lastPathComponent, kind: .folder, size: 0))
             } else if mode == .apps {
-                if item.pathExtension.lowercased() == "apk" {
+                // APKs, their data files, and archives holding an APK (only the archive's
+                // directory is read).
+                if QuestApps.isInstallable(item) {
                     list.append(Entry(url: item, name: item.lastPathComponent, kind: .other, size: Int64(v.fileSize ?? 0)))
                 }
             } else if let type, type.conforms(to: .movie) || type.conforms(to: .video) || item.pathExtension.lowercased() == "mkv" {
@@ -591,7 +594,7 @@ final class FileBrowser: VRPanel {
                         detail: "Folders and videos you keep here show up as soon as they are added.", action: ("elsewhere", "Look in \(elsewhere)"))
             } else if mode == .apps {
                 message(ctx, in: area, symbol: "square.and.arrow.down", title: "No app files in this folder",
-                        detail: "Apps made for standalone headsets come as .apk files. Choose one and Halliday installs it into Games.",
+                        detail: "Apps made for standalone headsets come as .apk files, large ones with a data file (.obb) or both in a .zip. Choose one and Halliday installs it into Games.",
                         action: ("elsewhere", "Look in \(elsewhere)"))
             } else {
                 message(ctx, in: area, symbol: "folder", title: "This folder is empty",

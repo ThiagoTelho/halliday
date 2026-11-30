@@ -30,6 +30,17 @@ struct QuestApp: Equatable, Sendable {
     var graphics: String? = nil
     /// Its folder in Halliday's.
     let folder: URL
+    /// Its data files installed (OBB expansion files, and loose data that came with them): how
+    /// many and how large.
+    var dataFiles = 0
+    var dataBytes: Int64 = 0
+    /// Its manifest says its content isn't in the package (Unreal's `bPackageDataInsideApk`
+    /// false): it can't start without its data file. Unity says nothing of the kind.
+    var needsData = false
+
+    /// Where its data files are kept: where Android keeps them, `/sdcard/Android/obb/<package>`
+    /// (the runner's `/sdcard` is `userdata`). `QuestApps.prepareData` shows them in `obb` too.
+    var dataFolder: URL { folder.appendingPathComponent("userdata/Android/obb/\(package)") }
 
     /// Whether there is a way to start it at all.
     var canStart: Bool { ["Unity", "Unreal", "native"].contains(engine) }
@@ -55,11 +66,15 @@ struct QuestApp: Equatable, Sendable {
 }
 
 enum QuestError: Error, CustomStringConvertible {
-    case notAnAPK, unpack(String), noRunner, alreadyRunning
+    case notAnAPK, unpack(String), noRunner, alreadyRunning, noAppInside, dataWithoutApp(String), unsafeBundle, notData
 
     var description: String {
         switch self {
         case .notAnAPK: "That file isn't an Android app Halliday can read"
+        case .noAppInside: "There is no Android app (.apk) in it"
+        case .dataWithoutApp(let package): "That data file belongs to an app that isn't installed (\(package)): install its .apk first"
+        case .unsafeBundle: "That archive holds files that would land outside its folder: it wasn't unpacked"
+        case .notData: "That .obb file's name doesn't say which app it belongs to (main.<version>.<package>.obb)"
         case .unpack(let why): "The app couldn't be unpacked: \(why)"
         case .noRunner: "Quest apps need Klepton's runner, which this build of Halliday doesn't carry (make klepton)"
         case .alreadyRunning: "A Quest app is already running"
@@ -99,8 +114,185 @@ final class QuestApps: @unchecked Sendable {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("app.json")),
               let d = try? JSONSerialization.jsonObject(with: data) as? [String: String],
               let package = d["package"], let name = d["name"] else { return nil }
-        return QuestApp(package: package, name: name, version: d["version"] ?? "", engine: d["engine"] ?? "unknown",
-                        nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, graphics: d["graphics"], folder: folder)
+        var app = QuestApp(package: package, name: name, version: d["version"] ?? "", engine: d["engine"] ?? "unknown",
+                           nativeLibrary: d["native"].flatMap { $0.isEmpty ? nil : $0 }, graphics: d["graphics"], folder: folder)
+        for file in dataFiles(in: app.dataFolder) {
+            app.dataFiles += 1
+            app.dataBytes += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        if app.engine == "Unreal", let xml = try? String(contentsOf: folder.appendingPathComponent("payload/AndroidManifest.xml"), encoding: .utf8) {
+            app.needsData = xml.split(separator: "\n").contains { $0.contains("bPackageDataInsideApk\"") && $0.contains("android:value=\"false\"") }
+        }
+        return app
+    }
+
+    /// Every regular file under a folder (symbolic links left out: nothing installed points
+    /// outside Halliday's folder).
+    private static func dataFiles(in folder: URL) -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
+        return walk.compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+    }
+
+    // --- Data files (OBB) ---
+    //
+    // A large app keeps most of its content in an expansion file, `main.<versionCode>.<package>.obb`
+    // (and sometimes a `patch.…` one), which Android stores in /sdcard/Android/obb/<package>/ and
+    // the app finds through Context.getObbDir() (Unity) or that path (Unreal). They come beside
+    // the APK (SideQuest's bundles: the APK and a folder named after the package; an XAPK:
+    // `Android/obb/<package>/` inside the archive), or alone. Without its data file such an app
+    // stays on its loading screen or stops.
+
+    /// The package an OBB's name says it belongs to, and its kind ("main" or "patch"):
+    /// `main.1234.com.example.app.obb`.
+    static func dataFileOwner(_ name: String) -> (kind: String, package: String)? {
+        guard name.lowercased().hasSuffix(".obb") else { return nil }
+        let parts = name.dropLast(4).split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 4, ["main", "patch"].contains(parts[0].lowercased()), !parts[1].isEmpty,
+              parts[1].allSatisfy(\.isNumber) else { return nil }
+        let package = parts[2...].joined(separator: ".")
+        guard package.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }) else { return nil }
+        return (parts[0].lowercased(), package)
+    }
+
+    /// The data files for `package` found under `root`, each with the path it takes in the app's
+    /// data folder: `*.<package>.obb` lying in `root` itself (or anywhere under it, with `deep`:
+    /// an unpacked bundle, nothing else in it), and the whole of a folder named after the
+    /// package, at `root/<package>` or `root/Android/obb/<package>` (with the loose data some
+    /// apps keep beside their OBB).
+    static func findData(for package: String, under root: URL, deep: Bool) -> [(source: URL, path: String)] {
+        let fm = FileManager.default
+        var found: [String: URL] = [:]
+        let keys: [URLResourceKey] = [.isRegularFileKey]
+        let isFile = { (u: URL) in (try? u.resourceValues(forKeys: Set(keys)).isRegularFile) == true }
+        let belongs = { (u: URL) in dataFileOwner(u.lastPathComponent)?.package == package }
+        if deep {
+            if let walk = fm.enumerator(at: root, includingPropertiesForKeys: keys) {
+                for case let u as URL in walk where isFile(u) && belongs(u) { found[u.lastPathComponent] = u }
+            }
+        } else {
+            for u in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)) ?? [] where isFile(u) && belongs(u) {
+                found[u.lastPathComponent] = u
+            }
+        }
+        for folder in [root.appendingPathComponent(package), root.appendingPathComponent("Android/obb/\(package)")] {
+            let base = folder.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+            for u in dataFiles(in: folder) {
+                let full = u.resolvingSymlinksInPath().standardizedFileURL.path
+                guard full.hasPrefix(base) else { continue }
+                found[String(full.dropFirst(base.count))] = u
+            }
+        }
+        return found.map { ($0.value, $0.key) }.sorted { $0.path < $1.path }
+    }
+
+    /// Puts data files into an app's data folder: each copied beside its place and moved in
+    /// (on the same disk a copy is a clone, which takes no room), one already there with the
+    /// same size left alone. An OBB, once in place, replaces the app's earlier one of the same kind (a newer
+    /// version's `main` replaces the old `main`, as Android does). Returns the bytes added.
+    @discardableResult
+    func addData(_ files: [(source: URL, path: String)], to app: QuestApp) throws -> Int64 {
+        let fm = FileManager.default
+        let size = { (u: URL) in Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) }
+        var added: Int64 = 0
+        for (source, path) in files {
+            let target = app.dataFolder.appendingPathComponent(path)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let bytes = size(source)
+            if !(fm.fileExists(atPath: target.path) && size(target) == bytes) {
+                let partial = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).partial")
+                do {
+                    try fm.copyItem(at: source, to: partial)
+                    try? fm.removeItem(at: target)
+                    try fm.moveItem(at: partial, to: target)
+                } catch {
+                    try? fm.removeItem(at: partial)
+                    throw QuestError.unpack("its data file \(target.lastPathComponent) couldn't be copied: \(error.localizedDescription)")
+                }
+                added += max(bytes, 0)
+            }
+            // Once it is in place, an earlier one of the same kind goes.
+            if let owner = Self.dataFileOwner(target.lastPathComponent), !path.contains("/") {
+                for old in (try? fm.contentsOfDirectory(at: app.dataFolder, includingPropertiesForKeys: nil)) ?? []
+                where old.lastPathComponent != target.lastPathComponent && Self.dataFileOwner(old.lastPathComponent).map({ $0 == owner }) == true {
+                    try? fm.removeItem(at: old)
+                    log("[quest] \(app.name): \(old.lastPathComponent) replaced by \(target.lastPathComponent)")
+                }
+            }
+        }
+        return added
+    }
+
+    /// Before a run: the app's data files shown in `userdata/obb` too, which is what
+    /// Context.getObbDir() answers (Unity looks there; Unreal, and apps that open the path
+    /// themselves, in /sdcard/Android/obb/<package>), as links Halliday made, made again each
+    /// time so a replaced or removed file leaves none behind.
+    static func prepareData(_ app: QuestApp) {
+        let fm = FileManager.default
+        let obb = app.folder.appendingPathComponent("userdata/obb")
+        if let walk = fm.enumerator(at: obb, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
+            for case let u as URL in walk where (try? u.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                try? fm.removeItem(at: u)
+            }
+        }
+        let base = app.dataFolder.standardizedFileURL.path + "/"
+        var linked = 0
+        for file in dataFiles(in: app.dataFolder) {
+            let full = file.standardizedFileURL.path
+            guard full.hasPrefix(base) else { continue }
+            let link = obb.appendingPathComponent(String(full.dropFirst(base.count)))
+            guard !fm.fileExists(atPath: link.path) else { continue }
+            try? fm.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? fm.createSymbolicLink(at: link, withDestinationURL: file)) != nil { linked += 1 }
+        }
+        if linked > 0 { log("[quest] \(app.name): \(linked) data file\(linked == 1 ? "" : "s") in place") }
+    }
+
+    /// The names inside a zip archive, from its central directory (Zip64 too), without
+    /// unpacking anything; nil when it isn't one.
+    static func zipNames(_ url: URL) -> [String]? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        guard let size = try? h.seekToEnd(), size >= 22 else { return nil }
+        func read(_ at: UInt64, _ n: Int) -> [UInt8]? {
+            guard (try? h.seek(toOffset: at)) != nil, let d = try? h.read(upToCount: n), d.count == n else { return nil }
+            return [UInt8](d)
+        }
+        func le(_ b: [UInt8], _ i: Int, _ n: Int) -> UInt64 { (0..<n).reduce(0) { $0 | UInt64(b[i + $1]) << (8 * $1) } }
+        // The end record: in the last 64 KiB (its comment is at most that long).
+        let tailLength = Int(min(size, 65_557))
+        guard let tail = read(size - UInt64(tailLength), tailLength),
+              let e = stride(from: tail.count - 22, through: 0, by: -1).first(where: { le(tail, $0, 4) == 0x0605_4b50 }) else { return nil }
+        var count = le(tail, e + 10, 2), length = le(tail, e + 12, 4), offset = le(tail, e + 16, 4)
+        if (count == 0xFFFF || length == 0xFFFF_FFFF || offset == 0xFFFF_FFFF), e >= 20, le(tail, e - 20, 4) == 0x0706_4b50,
+           let z = read(le(tail, e - 20 + 8, 8), 56), le(z, 0, 4) == 0x0606_4b50 {
+            count = le(z, 32, 8); length = le(z, 40, 8); offset = le(z, 48, 8)
+        }
+        guard length < 256 << 20, offset + length <= size, let cd = read(offset, Int(length)) else { return nil }
+        var names: [String] = []
+        var i = 0
+        while names.count < count, i + 46 <= cd.count, le(cd, i, 4) == 0x0201_4b50 {
+            let n = Int(le(cd, i + 28, 2)), extra = Int(le(cd, i + 30, 2)), comment = Int(le(cd, i + 32, 2))
+            guard i + 46 + n <= cd.count else { break }
+            names.append(String(decoding: cd[(i + 46)..<(i + 46 + n)], as: UTF8.self))
+            i += 46 + n + extra + comment
+        }
+        return names
+    }
+
+    /// Whether a zip archive holds an Android app (SideQuest's bundles, XAPK).
+    static func bundleHoldsApp(_ url: URL) -> Bool {
+        zipNames(url)?.contains { $0.lowercased().hasSuffix(".apk") && !$0.hasPrefix("__MACOSX/") } == true
+    }
+
+    /// Whether a file is something `install` takes: an APK, a data file, or a bundle holding an
+    /// APK (a zip is opened to see; it reads only the archive's directory).
+    static func isInstallable(_ url: URL) -> Bool {
+        switch url.pathExtension.lowercased() {
+        case "apk", "obb": true
+        case "xapk", "zip": bundleHoldsApp(url)
+        default: false
+        }
     }
 
     /// What an app draws with, from what its run just wrote (`latest.log`): Klepton logs each
@@ -151,10 +343,110 @@ final class QuestApps: @unchecked Sendable {
         return raw.prefix(1).uppercased() + raw.dropFirst()
     }
 
-    /// Unpacks an APK into Halliday's folder (replacing an earlier install of the same package,
-    /// whose own data is kept). Blocking: call it off the main thread.
-    func install(_ apk: URL) throws -> QuestApp {
+    /// What one install did: the app, the bytes of data files it added, whether only those were
+    /// added (an `.obb` for an app already installed).
+    struct Installed {
+        let app: QuestApp
+        let dataAdded: Int64
+        let onlyData: Bool
+    }
+
+    /// Installs what the user chose: an APK (with the data files lying beside it: see
+    /// `findData`), an app's data file alone (`.obb`, for an app already installed), a bundle of
+    /// both (a `.zip` or `.xapk` holding the APK) or a folder holding them. Blocking: call it
+    /// off the main thread.
+    func install(_ url: URL) throws -> [Installed] {
         let fm = FileManager.default
+        var isFolder: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isFolder) else { throw QuestError.unpack("the file isn't there") }
+        let ext = url.pathExtension.lowercased()
+        if isFolder.boolValue { return try installAll(in: url, deep: false) }
+        if ext == "obb" {
+            guard let owner = Self.dataFileOwner(url.lastPathComponent) else { throw QuestError.notData }
+            guard let app = Self.installed().first(where: { $0.package == owner.package }) else { throw QuestError.dataWithoutApp(owner.package) }
+            let added = try addData([(url, url.lastPathComponent)], to: app)
+            return [Installed(app: Self.read(app.folder) ?? app, dataAdded: added, onlyData: true)]
+        }
+        if ext == "apk" { return try installAll(apks: [url], dataRoot: url.deletingLastPathComponent(), deep: false) }
+        // A bundle: its names are checked before anything is unpacked.
+        guard let names = Self.zipNames(url) else { throw QuestError.notAnAPK }
+        guard names.contains(where: { $0.lowercased().hasSuffix(".apk") }) else { throw QuestError.noAppInside }
+        guard names.allSatisfy({ !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") }) else { throw QuestError.unsafeBundle }
+        try fm.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        let staging = Self.folder.appendingPathComponent(".unpacking-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: staging) }
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", url.path, staging.path]
+        let errors = Pipe()
+        ditto.standardError = errors
+        ditto.standardOutput = FileHandle.nullDevice
+        do { try ditto.run() } catch { throw QuestError.unpack(error.localizedDescription) }
+        let said = errors.fileHandleForReading.readDataToEndOfFile()
+        ditto.waitUntilExit()
+        guard ditto.terminationStatus == 0 else {
+            throw QuestError.unpack(Self.lastLine(said))
+        }
+        return try installAll(in: staging, deep: true)
+    }
+
+    /// What a tool said last, without the paths it starts with (unzip names the file first).
+    private static func lastLine(_ said: Data) -> String {
+        let line = String(decoding: said, as: UTF8.self).split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        let text = line.split(separator: ":").last.map { String($0) } ?? String(line)
+        return String(text.trimmingCharacters(in: .whitespaces).prefix(200))
+    }
+
+    /// The APKs in a folder (at its top, or anywhere under it with `deep`), installed with the
+    /// data found there for each.
+    private func installAll(in root: URL, deep: Bool) throws -> [Installed] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let candidates: [URL]
+        if deep {
+            candidates = (fm.enumerator(at: root, includingPropertiesForKeys: keys)?.compactMap { $0 as? URL } ?? [])
+                .filter { !$0.path.contains("/__MACOSX/") }
+        } else {
+            candidates = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)) ?? []
+        }
+        let apks = candidates.filter {
+            $0.pathExtension.lowercased() == "apk" && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+        guard !apks.isEmpty else { throw QuestError.noAppInside }
+        return try installAll(apks: apks, dataRoot: root, deep: deep)
+    }
+
+    /// Largest first: a bundle that carries an app in parts (a base and its splits) has the
+    /// base largest, and a part of a package already installed from it is left out.
+    private func installAll(apks: [URL], dataRoot: URL, deep: Bool) throws -> [Installed] {
+        let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        var done: [Installed] = []
+        var firstError: Error?
+        for apk in apks.sorted(by: { size($0) > size($1) }) {
+            do {
+                guard let app = try installAPK(apk, skipping: Set(done.map(\.app.package))) else {
+                    log("[quest] \(apk.lastPathComponent): a part of an app already installed from the same place, left out")
+                    continue
+                }
+                let added = try addData(Self.findData(for: app.package, under: dataRoot, deep: deep), to: app)
+                done.append(Installed(app: Self.read(app.folder) ?? app, dataAdded: added, onlyData: false))
+            } catch {
+                // One file of a bundle that isn't an app (a part Halliday can't read) doesn't
+                // undo the app installed from it.
+                log("[quest] \(apk.lastPathComponent) not installed: \(error)")
+                firstError = firstError ?? error
+            }
+        }
+        if done.isEmpty, let firstError { throw firstError }
+        return done
+    }
+
+    /// Unpacks an APK into Halliday's folder (replacing an earlier install of the same package,
+    /// whose own data is kept). Nil, with nothing changed, for a package in `skipping`.
+    private func installAPK(_ apk: URL, skipping: Set<String> = []) throws -> QuestApp? {
+        let fm = FileManager.default
+        guard Self.zipNames(apk) != nil else { throw QuestError.notAnAPK }
         try fm.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let staging = Self.folder.appendingPathComponent(".installing-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: staging) }
@@ -171,12 +463,13 @@ final class QuestApps: @unchecked Sendable {
         unzip.waitUntilExit()
         // (unzip answers 1 for warnings it got past.)
         guard unzip.terminationStatus <= 1 else {
-            throw QuestError.unpack(String(decoding: said.prefix(200), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            throw QuestError.unpack(Self.lastLine(said))
         }
         let manifestFile = payload.appendingPathComponent("AndroidManifest.xml")
         guard let bytes = try? Data(contentsOf: manifestFile), let read = Self.manifest(bytes),
               let package = read.facts["package"], !package.isEmpty,
               package.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }) else { throw QuestError.notAnAPK }
+        if skipping.contains(package) { return nil }
         // Klepton reads the manifest as text, and the version from apktool's file.
         try read.xml.write(to: manifestFile, atomically: true, encoding: .utf8)
         let version = read.facts["versionName"] ?? ""
@@ -294,6 +587,11 @@ final class QuestApps: @unchecked Sendable {
         env["HALLIDAY_EYE_SIZE"] = a.firstIndex(of: "--quest-eye").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "\(even(full.width))x\(even(full.height))"
         // Klepton's general way in: no table entry, its answers for apps it hasn't met.
         env["KL_UNTESTED"] = "1"
+        // Its data files: in /sdcard/Android/obb/<package>, and shown in what getObbDir()
+        // answers. Unreal looks for its own in the first (Klepton's runner takes `obb` for it
+        // unless told, as Klepton's own launcher tells it).
+        Self.prepareData(app)
+        if app.engine == "Unreal" { env["KL_GUEST_OBB"] = "Android/obb/\(app.package)" }
         // A NativeActivity's library, from the manifest (Unity and Unreal are found by theirs).
         if app.engine == "native", let library = app.nativeLibrary { env["KL_NATIVE_ACTIVITY_LIB"] = library }
         // The controllers are Sense controllers, not a Quest's Touch: an app built on OVRPlugin
@@ -382,13 +680,26 @@ final class QuestApps: @unchecked Sendable {
         return nil
     }
 
+    /// What an install did, in a sentence.
+    static func describe(_ done: Installed) -> String {
+        let app = done.app
+        let data = ByteCountFormatter.string(fromByteCount: done.dataAdded, countStyle: .file)
+        if done.onlyData { return done.dataAdded > 0 ? "\(app.name)'s data file is installed (\(data))" : "\(app.name)'s data file was already installed" }
+        if !app.canStart { return "\(app.name) is installed, but Halliday can't start this kind of app yet" }
+        if app.needsData && app.dataFiles == 0 {
+            return "\(app.name) is installed, but it needs its data file (.obb): open it in Files or drop it on the companion"
+        }
+        return done.dataAdded > 0 ? "\(app.name) is installed with its data (\(data)): it is in Games" : "\(app.name) is installed: it is in Games"
+    }
+
     // --- From the command line (`halliday --install-apk FILE`, `--quest-apps`) ---
 
     static func installCommand(_ path: String) -> Bool {
         do {
-            let app = try shared.install(URL(fileURLWithPath: path))
-            print("Installed \(app.name) \(app.version) (\(app.package), \(app.engine)) in \(app.folder.path)")
-            if !app.canStart { print("Halliday has no way to start this kind of app yet.") }
+            for done in try shared.install(URL(fileURLWithPath: path)) {
+                let app = done.app
+                print("\(describe(done)). \(app.version) (\(app.package), \(app.engine)) in \(app.folder.path)")
+            }
             return true
         } catch {
             print("\(error)")
@@ -398,9 +709,11 @@ final class QuestApps: @unchecked Sendable {
 
     static func listCommand() {
         let apps = installed()
-        if apps.isEmpty { print("No Quest apps installed (halliday --install-apk FILE.apk).") }
+        if apps.isEmpty { print("No Quest apps installed (halliday --install-apk FILE.apk|.obb|.zip).") }
         for app in apps {
-            print("\(app.name) \(app.version) · \(app.package) · \(app.engine)\(app.canStart ? "" : " · no way to start it yet")")
+            let data = app.dataFiles > 0 ? " · data \(ByteCountFormatter.string(fromByteCount: app.dataBytes, countStyle: .file))"
+                : app.needsData ? " · needs its data file (.obb)" : ""
+            print("\(app.name) \(app.version) · \(app.package) · \(app.engine)\(data)\(app.canStart ? "" : " · no way to start it yet")")
         }
         print(runtimeFolder == nil ? "Klepton's runner isn't in this build (make klepton)." : "Runner: \(runtimeFolder!.path)")
     }

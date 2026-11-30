@@ -233,25 +233,29 @@ final class CompanionModel: ObservableObject {
             installFromGitHub(url.absoluteString)
             return
         }
-        // An extension: a .hallidayext folder, a .zip, or any folder holding a manifest.json.
+        // A Quest app: an .apk, its data file (.obb), an archive holding an APK (.zip, .xapk) or
+        // a folder with an APK in it (SideQuest's bundles unpacked).
         let ext = url.pathExtension.lowercased()
-        if ext == "hallidayext" || ext == "zip" || FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
+        let fm = FileManager.default
+        let holdsAPK = ext != "hallidayext" && ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).contains { $0.lowercased().hasSuffix(".apk") }
+        if QuestApps.isInstallable(url) || holdsAPK {
+            notice = "Installing \(url.deletingPathExtension().lastPathComponent)…"
+            onInstall?(url)
+            return
+        }
+        // An extension: a .hallidayext folder, a .zip, or any folder holding a manifest.json.
+        if ext == "hallidayext" || ext == "zip" || fm.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
             openExtension(url)
             return
         }
-        guard ext == "apk" else {
-            notice = "\(url.lastPathComponent) is neither an app (.apk) nor an extension"
-            return
-        }
-        notice = "Installing \(url.deletingPathExtension().lastPathComponent)…"
-        onInstall?(url)
+        notice = "\(url.lastPathComponent) is neither an app (.apk, .obb, or a .zip holding them) nor an extension"
     }
 
     func chooseAPK() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.allowedContentTypes = ["apk", "obb", "xapk", "zip"].map { UTType(filenameExtension: $0) ?? .data }
         panel.allowsMultipleSelection = true
-        panel.message = "Choose apps made for standalone headsets (.apk files) to install in Halliday"
+        panel.message = "Choose apps made for standalone headsets (.apk files), their data files (.obb), or archives holding both (.zip)"
         panel.prompt = "Install"
         guard panel.runModal() == .OK else { return }
         for url in panel.urls { install(url) }
@@ -614,7 +618,7 @@ private struct OverviewPane: View {
                     .controlSize(.large)
             }
         } }
-        Text("Halliday keeps running in the headset with this window closed: click Halliday in the Dock (or Window > Companion) to open it again. Drop an .apk file anywhere here to install it.")
+        Text("Halliday keeps running in the headset with this window closed: click Halliday in the Dock (or Window > Companion) to open it again. Drop an .apk file (or its .obb, or a .zip holding them) anywhere here to install it.")
             .font(.callout).foregroundStyle(.secondary)
     }
 }
@@ -767,7 +771,7 @@ private struct AppsPane: View {
                 Image(systemName: "square.and.arrow.down").font(.system(size: 26)).foregroundStyle(companionAccent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Apps made for standalone headsets").font(.headline)
-                    Text("Choose .apk files, or drop them on this window. They show in Games in the headset.").font(.callout).foregroundStyle(.secondary)
+                    Text("Choose .apk files, or drop them on this window, with their data files (.obb) when they have them, or a .zip holding both. They show in Games in the headset.").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Choose files…") { model.chooseAPK() }.controlSize(.large)
@@ -784,6 +788,11 @@ private struct AppsPane: View {
                         Text(app.name)
                         Text(app.canStart ? "Version \(app.version.isEmpty ? "unknown" : app.version) · \(app.engine)" : "Halliday can't start this kind of app yet")
                             .font(.callout).foregroundStyle(app.canStart ? Color.secondary : Color.orange)
+                        if app.dataFiles > 0 {
+                            Text("Data \(ByteCountFormatter.string(fromByteCount: app.dataBytes, countStyle: .file))").font(.callout).foregroundStyle(.secondary)
+                        } else if app.needsData {
+                            Text("Needs its data file (.obb): drop it on this window").font(.callout).foregroundStyle(Color.orange)
+                        }
                     }
                     Spacer()
                     if app.canStart, model.status.onHeadset { Button("Play") { model.onPlay?(app) } }

@@ -2817,8 +2817,9 @@ if !open, passthroughForVideo {
                 p.onOpenText = { [weak self] url in self?.toggleNotes(opening: url) }
                 p.onOpenOther = { [weak self] url in
                     self?.fileBrowserOpen = false
-                    // An Android package is a Quest app to install, not a file for a Mac app.
-                    if url.pathExtension.lowercased() == "apk" {
+                    // An Android package (or its data file, or a bundle holding one) is a Quest
+                    // app to install, not a file for a Mac app.
+                    if QuestApps.isInstallable(url) {
                         // Chosen from Games: back to Games, where it shows once installed.
                         let fromGames = self?.fileBrowser?.mode == .apps
                         self?.installQuestApp(url)
@@ -4439,22 +4440,56 @@ if !open, passthroughForVideo {
 
     // --- Quest apps (ROADMAP W15.3; `QuestApps.swift`) ---
 
-    /// Installs an APK the user opened (Files) into Halliday's own folder, off the main thread.
-    private func installQuestApp(_ apk: URL) {
-        notify("Installing \(apk.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 60)
+    /// Installs what the user opened (Files) or dropped on the companion into Halliday's own
+    /// folder, off the main thread: an APK, an app's data file (.obb), or a bundle of both.
+    /// One at a time, in a queue: files dropped together arrive one by one, and an app's data
+    /// file installed before its app would find no app to go to, so what arrives within a
+    /// moment is taken together, apps before data files (an APK also takes the data files lying
+    /// beside it: the second copy is then skipped as already there).
+    private func installQuestApp(_ file: URL) {
+        questInstalls.append(file)
+        notify("Installing \(file.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 600)
+        guard !questInstalling else { return }
+        questInstalling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.installQueuedQuestApps() }
+    }
+
+    private var questInstalls: [URL] = []
+    private var questInstalling = false
+
+    private func installQueuedQuestApps() {
+        let files = questInstalls.sorted { ($0.pathExtension.lowercased() == "obb" ? 1 : 0) < ($1.pathExtension.lowercased() == "obb" ? 1 : 0) }
+        questInstalls = []
+        guard !files.isEmpty else {
+            questInstalling = false
+            return
+        }
         Task.detached(priority: .userInitiated) {
-            let result = Result { try QuestApps.shared.install(apk) }
-            await MainActor.run {
-                switch result {
-                case .success(let app):
-                    log("[quest] installed \(app.name) \(app.version) (\(app.package), \(app.engine))")
-                    GameLibrary.shared.refresh()
-                    self.notify(app.canStart ? "\(app.name) is installed: it is in Games" : "\(app.name) is installed, but Halliday can't start this kind of app yet",
-                                symbol: "gamecontroller")
-                case .failure(let error):
-                    log("[quest] install failed: \(error)")
-                    self.notify("\(error)", symbol: "exclamationmark.triangle")
+            var said: [String] = []
+            var packages: Set<String> = []
+            var failed = false
+            for file in files {
+                do {
+                    for done in try QuestApps.shared.install(file) {
+                        let app = done.app
+                        log("[quest] installed \(done.onlyData ? "data for " : "")\(app.name) \(app.version) (\(app.package), \(app.engine)); "
+                            + "\(app.dataFiles) data file(s), \(done.dataAdded) bytes added")
+                        // A data file the APK beside it already brought adds nothing and says nothing.
+                        if !(done.onlyData && done.dataAdded == 0 && packages.contains(app.package)) { said.append(QuestApps.describe(done)) }
+                        packages.insert(app.package)
+                    }
+                } catch {
+                    log("[quest] install of \(file.lastPathComponent) failed: \(error)")
+                    said.append("\(file.lastPathComponent): \(error)")
+                    failed = true
                 }
+            }
+            await MainActor.run {
+                GameLibrary.shared.refresh()
+                let text = said.joined(separator: "\n")
+                self.companion?.model.notice = text
+                self.notify(text, symbol: failed ? "exclamationmark.triangle" : "gamecontroller", seconds: 8)
+                self.installQueuedQuestApps()
             }
         }
     }
@@ -4504,7 +4539,12 @@ if !open, passthroughForVideo {
                 }
             }
             log("[quest] starting \(app.name) (\(app.package))")
-            notify("Starting \(app.name)", symbol: "gamecontroller", kind: .progress, seconds: 20)
+            if app.needsData && app.dataFiles == 0 {
+                notify("\(app.name) keeps its content in a data file (.obb) that isn't installed: it may not get past loading",
+                       symbol: "exclamationmark.triangle")
+            } else {
+                notify("Starting \(app.name)", symbol: "gamecontroller", kind: .progress, seconds: 20)
+            }
         } catch {
             log("[quest] \(app.name) didn't start: \(error)")
             notify("\(error)", symbol: "exclamationmark.triangle")
