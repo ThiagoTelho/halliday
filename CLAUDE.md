@@ -47,7 +47,7 @@ make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the fe
 make lint       # privacy check (tools/check-privacy.sh) + rustfmt --check + clippy -D warnings
 make fmt        # format Rust code
 tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (git-ignored); builds the loader (cmake)
-cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]
+cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
 ```
 
 There is no hosted CI: run `make lint test smoke` before committing.
@@ -404,6 +404,15 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   a frame is submitted and what its readback and copy into the bridge cost. The GPU's clock
   and busy time without root: IOReport's "GPU Stats" / "GPU Performance States" (`GPUPH`), the
   frequencies in the pmgr's `voltage-states9`; with a Quest app it ran at its full 1398 MHz.
+  The Klepton client composites an OpenGL ES app's eyes only after the app's GPU work for them
+  (the patch's shared event in `kl_moltenvr.mm`, registered with `kl_glfb_set_gpu_fence`, and
+  a fence at the legacy `ovrp_EndFrame`): without it, which only the fork's other frontend made,
+  a composite read eyes not yet drawn, and one eye showed another frame's picture under the
+  frame's pose every few frames, a stutter in that eye at every head turn (2026-11-30). To see
+  such a thing without wearing the headset: `--replay recordings/first-wear.hrec` turns the
+  head, and `halliday-probe game-frames N DIR` keeps each eye's picture (luminance, a pixel in
+  4 each way) and pose of the next N frames a game sends; each eye's offset against the other,
+  and its position against the pose, should be steady from frame to frame.
   To run a Quest app's player without Halliday's window, on a bridge of its own: the
   environment `QuestApps.launch` sets, with `HALLIDAY_BRIDGE` naming a file and
   `halliday-probe game-host` on the same file. A Quest app is asked for the panel's own size an eye

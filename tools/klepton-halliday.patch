@@ -12,7 +12,7 @@ index ade69cd..5a3f5ed 100644
  # The Linux process runtime (runtime/linux/) and its door. Part of what ships:
  # a Linux guest in the visionOS app is the same code as build/m_linux.
 diff --git a/source/runtime/gfx/kl_moltenvr.mm b/source/runtime/gfx/kl_moltenvr.mm
-index e0bf142..be55f89 100644
+index e0bf142..71577ab 100644
 --- a/source/runtime/gfx/kl_moltenvr.mm
 +++ b/source/runtime/gfx/kl_moltenvr.mm
 @@ -256,6 +256,8 @@ static void init() {
@@ -147,7 +147,18 @@ index e0bf142..be55f89 100644
    if(render) {
     id<MTLTexture> video=loadingVideo();
     unsigned visualShot=getenv("KL_VISUAL_TURN_PROBE")?kl_visual_probe_shot():0;
-@@ -662,7 +747,8 @@ extern "C" int kl_view_main(const char *,int) {
+@@ -591,6 +676,10 @@ extern "C" int kl_view_main(const char *,int) {
+    bool visualCapture=visualShot>lastVisualShot;
+    id<MTLBuffer> visualBuffer[2]={nil,nil};NSUInteger visualStride[2]={},visualW[2]={},visualH[2]={};
+    id<MTLCommandBuffer> cmd=[queue commandBuffer];uint32_t indices[2]{};
++   // Halliday: the event the guest's GL frames signal (kl_glfb) and this composite waits on.
++   // Only the view frontend made one; here every OpenGL ES guest's eyes were read with no GPU
++   // ordering behind their drawing. Made once ANGLE's device exists, on the same device.
++   if(!sharedEvent&&kl_glfb_mtl_device()&&(__bridge id<MTLDevice>)kl_glfb_mtl_device()==queue.device){sharedEvent=[queue.device newSharedEvent];if(sharedEvent){kl_glfb_set_gpu_fence((__bridge void*)sharedEvent);fprintf(stderr,"[moltenvr] composites wait for the guest's GL frames (shared event)\n");}}
+    uint64_t fence=kl_glfb_gpu_fence_value();
+    bool compositePanels=getenv("KL_MOLTENVR_COMPOSITE_PANELS")!=nullptr;
+    bool loadingIndependent=compositePanels&&kl_loadingvideo_active();
+@@ -662,7 +751,8 @@ extern "C" int kl_view_main(const char *,int) {
     for(auto chain:panelReleases){XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};xrcheck(api.xrReleaseSwapchainImage(chain,&ri),"panel release");}
     for(auto &chain:eyes){XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};xrcheck(api.xrReleaseSwapchainImage(chain.handle,&ri),"release image");}if(image)++pictures;
    }
@@ -785,3 +796,20 @@ index 7bd4f84..56c5c9d 100644
                  static int said[8];
                  static int said_n;
                  int seen = 0;
+diff --git a/source/runtime/xr/kl_ovrp.c b/source/runtime/xr/kl_ovrp.c
+index 3353f01..6f33d66 100644
+--- a/source/runtime/xr/kl_ovrp.c
++++ b/source/runtime/xr/kl_ovrp.c
+@@ -4818,6 +4818,12 @@ static uint64_t klovrp_EndFrame(int guest_frame_index) {
+     ovrp_hit("ovrp_EndFrame");
+     klovrp_enq_age();
+     klovrp_mirror_enq_gl();
++    // Halliday: the eyes' drawing fenced before the record announces their
++    // stage, as KL_OVRP_GL_EYE_FENCE does on EndFrame4, so a composite that
++    // takes the stage just announced waits for this frame's drawing by
++    // construction, not for the swap's fence, which may come after EndFrame.
++    // Nothing when no compositor waits (no fence event).
++    if (kl_glfb_has_gpu_fence() && !kl_vulkan_guest_active()) kl_glfb_frame_fence();
+ // No layer list on this path — 1.28's legacy VRDevice hands its eye
+     // textures down through ovrp_SetupEyeTexture2 and never describes a layer,
+     // so it can only ever have rendered into the whole thing.

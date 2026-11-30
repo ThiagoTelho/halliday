@@ -109,6 +109,7 @@ fn main() -> ExitCode {
         Some("synth") => synth(&args[1..]),
         Some("game-sim") => game_sim(&args[1..]),
         Some("game-peek") => game_peek(&args[1..]),
+        Some("game-frames") => game_frames(&args[1..]),
         Some("game-host") => game_host(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
@@ -1538,6 +1539,75 @@ fn scene(d: [f32; 3], u: f32, v: f32, eye: usize) -> [u8; 3] {
 
 /// Saves the newest frame a game submitted to Halliday's bridge (as the game drew it: one image,
 /// or both eyes side by side) as a binary PPM.
+/// `game-frames N DIR [--step S]`: the next N frames a game sends, each eye's luminance at one
+/// pixel in S (4) each way, for measuring how each eye's picture moves against its pose: DIR/
+/// frames.txt (a line a frame: number, index, host seconds, the pose's orientation x y z w and
+/// position) and DIR/frame-K-left.pgm / -right.pgm. Beside a running Halliday, which it doesn't
+/// disturb.
+fn game_frames(args: &[String]) -> Result<(), Error> {
+    use halliday_core::game_bridge::GameSide;
+    use std::io::Write;
+    let n: usize = args.first().ok_or("game-frames needs N DIR")?.parse()?;
+    let dir = std::path::PathBuf::from(args.get(1).ok_or("game-frames needs N DIR")?);
+    let step = match (args.get(2).map(String::as_str), args.get(3)) {
+        (Some("--step"), Some(s)) => s.parse()?,
+        _ => 4,
+    };
+    let path = match std::env::var_os("HALLIDAY_BRIDGE") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::path::PathBuf::from(std::env::var("HOME")?)
+            .join("Library/Application Support/Halliday/OpenVR/halliday-bridge.shm"),
+    };
+    let game = GameSide::view(&path)
+        .map_err(|e| format!("{}: {e} (is Halliday running?)", path.display()))?;
+    std::fs::create_dir_all(&dir)?;
+    let mut list = std::fs::File::create(dir.join("frames.txt"))?;
+    let start = std::time::Instant::now();
+    let (mut last, mut got) = (0u64, 0usize);
+    while got < n {
+        if start.elapsed() > std::time::Duration::from_secs(60) {
+            return Err(format!("only {got} frames in 60 s").into());
+        }
+        let Some(halliday_core::game_bridge::FrameSample {
+            index,
+            pose,
+            width: w,
+            height: h,
+            eyes,
+        }) = game.sample(step)
+        else {
+            std::thread::sleep(std::time::Duration::from_micros(500));
+            continue;
+        };
+        if index == last {
+            std::thread::sleep(std::time::Duration::from_micros(500));
+            continue;
+        }
+        last = index;
+        for (e, name) in ["left", "right"].iter().enumerate() {
+            let mut pgm = format!("P5\n{w} {h}\n255\n").into_bytes();
+            pgm.extend_from_slice(&eyes[e]);
+            std::fs::write(dir.join(format!("frame-{got}-{name}.pgm")), pgm)?;
+        }
+        let (q, p) = (pose.orientation, pose.position);
+        writeln!(
+            list,
+            "{got} {index} {:.6} {} {} {} {} {} {} {}",
+            start.elapsed().as_secs_f64(),
+            q[0],
+            q[1],
+            q[2],
+            q[3],
+            p[0],
+            p[1],
+            p[2]
+        )?;
+        got += 1;
+    }
+    println!("{got} frames in {}", dir.display());
+    Ok(())
+}
+
 fn game_peek(args: &[String]) -> Result<(), Error> {
     use halliday_core::game_bridge::GameSide;
     let out = args.first().ok_or("game-peek needs a FILE.ppm")?;

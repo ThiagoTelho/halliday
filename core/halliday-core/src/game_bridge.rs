@@ -1554,6 +1554,73 @@ impl GameSide {
             Some((w, ht, left, right))
         }
     }
+
+    /// The newest frame for measuring (`halliday-probe game-frames`): its index, pose and each
+    /// eye's luminance at one pixel in `step` each way (rows top-down), or None while none is
+    /// there or the game side rewrote the slot during the read (it holds no lease: Halliday
+    /// keeps reading undisturbed).
+    pub fn sample(&self, step: usize) -> Option<FrameSample> {
+        let h = self.header();
+        let step = step.max(1);
+        // SAFETY: our mapping; a slot's pixels are read between two equal even sequence numbers.
+        unsafe {
+            let latest = (*h).latest.load(Ordering::SeqCst);
+            if latest == 0 {
+                return None;
+            }
+            let slot = latest as usize - 1;
+            let f = &(*h).frames[slot];
+            let seq = f.seq.load(Ordering::Acquire);
+            if seq & 1 == 1 || f.shared != 0 || !bridge::fits(f.width, f.height) {
+                return None;
+            }
+            let (w, ht, index, pose) = (f.width as usize, f.height as usize, f.frame_index, f.pose);
+            let (bottom_up, bgra) = (f.bottom_up != 0, f.bgra != 0);
+            let (sw, sh) = (w / step, ht / step);
+            let eye = |e: usize| {
+                let base = self.base.add(bridge::image_offset(slot, e));
+                let mut out = Vec::with_capacity(sw * sh);
+                for y in 0..sh {
+                    let r = if bottom_up {
+                        ht - 1 - y * step
+                    } else {
+                        y * step
+                    };
+                    for x in 0..sw {
+                        let p = base.add((r * w + x * step) * 4);
+                        let (red, blue) = if bgra {
+                            (*p.add(2), *p)
+                        } else {
+                            (*p, *p.add(2))
+                        };
+                        let luma = 54 * red as u32 + 183 * *p.add(1) as u32 + 19 * blue as u32;
+                        out.push((luma >> 8) as u8);
+                    }
+                }
+                out
+            };
+            let eyes = [eye(0), eye(1)];
+            if f.seq.load(Ordering::Acquire) != seq || f.frame_index != index {
+                return None;
+            }
+            Some(FrameSample {
+                index,
+                pose,
+                width: sw,
+                height: sh,
+                eyes,
+            })
+        }
+    }
+}
+
+/// A frame as [`GameSide::sample`] takes it: its index, its pose and each eye's luminance.
+pub struct FrameSample {
+    pub index: u64,
+    pub pose: bridge::Pose,
+    pub width: usize,
+    pub height: usize,
+    pub eyes: [Vec<u8>; 2],
 }
 
 impl Drop for GameSide {
