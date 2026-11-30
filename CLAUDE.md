@@ -399,7 +399,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   environment `QuestApps.launch` sets, with `HALLIDAY_BRIDGE` naming a file and
   `halliday-probe game-host` on the same file. A Quest app is asked for the panel's own size an eye
   (`HALLIDAY_EYE_SIZE=2000x2040` from `QuestApps.launch`, read by the runtime's
-  `asked_eye_size`; `--quest-eye WxH` for another), not the bridge's 1440 × 1468.
+  `asked_eye_size`; `--quest-eye WxH` for another), not the bridge's 1440 × 1468, times the
+  game render scale (Settings → Game image, `gameRenderPercent`; from the app's next start).
+  Its hands are predicted `GameBridge.lead` further ahead than Halliday's own frame
+  (`AppDelegate.gameHandLead`, at most 60 ms): the native runtime hands an app the pose as
+  published, and nothing corrects the hands once drawn; `--no-hand-lead` for without.
   To see what a Quest app's Java side does, `dexdump -d`
   (Android build-tools) on its `classes.dex`. `--app-web-log` logs the bridge's
   calls and the requests' addresses; `--quest-player-only` skips the web half. Before starting a

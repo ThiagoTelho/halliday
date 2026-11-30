@@ -272,11 +272,17 @@ final class QuestApps: @unchecked Sendable {
         env["KL_OPENXR_RUNTIME"] = runtime.appendingPathComponent("libhalliday_openxr.dylib").path
         env["HALLIDAY_APP_NAME"] = app.name
         // Each eye at the headset's own size (2000 × 2040), not the smaller one Windows games
-        // are asked for (their frames are copied by the processor; a Quest app's on the GPU).
+        // are asked for (their frames are copied by the processor; a Quest app's on the GPU),
+        // times the game render scale (Settings → Game image, 50 to 100 %): the app's drawing
+        // shares the GPU with Halliday's, and at full size an OpenGL ES app drew 60 to 66
+        // frames a second on the 90 Hz display (2026-11-30). Applies from the next start.
         // `--quest-eye WxH` asks for another, to compare (an app that scales its own
         // resolution with the load draws fewer frames, or scales further down, at a larger).
         let a = CommandLine.arguments
-        env["HALLIDAY_EYE_SIZE"] = a.firstIndex(of: "--quest-eye").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "\(Headsets.current.appEyeSize.width)x\(Headsets.current.appEyeSize.height)"
+        let percent = min(max(UserDefaults.standard.object(forKey: "gameRenderPercent") as? Int ?? 100, 50), 100) // Settings.gameRenderPercent
+        let full = Headsets.current.appEyeSize
+        let even = { (n: Int) in max(2, Int((Double(n) * Double(percent) / 100 / 2).rounded()) * 2) }
+        env["HALLIDAY_EYE_SIZE"] = a.firstIndex(of: "--quest-eye").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "\(even(full.width))x\(even(full.height))"
         // Klepton's general way in: no table entry, its answers for apps it hasn't met.
         env["KL_UNTESTED"] = "1"
         // A NativeActivity's library, from the manifest (Unity and Unreal are found by theirs).

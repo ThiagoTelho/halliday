@@ -75,10 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// One sensor-time target shared by position, orientation and public motion.
     /// Resolve the sensor first; fixed pointer/game mounts are applied afterwards.
     private func sensePredicted(_ hand: SenseControllers.Hand, _ state: SenseControllers.State,
-                                now: Double) -> SensePoseTimeline.Sample? {
+                                now: Double, ahead: Double = 0) -> SensePoseTimeline.Sample? {
         SensePoseTimeline.sample(orientation: state.orientation, bodyAngular: state.angularVelocity,
             sampleHostNs: state.sampleHostNs, reportAge: state.age, now: now,
-            frameTarget: HeadsetView.frameTarget, fallbackLead: (view?.lookaheadMs ?? 30) / 1000,
+            frameTarget: HeadsetView.frameTarget + ahead, fallbackLead: (view?.lookaheadMs ?? 30) / 1000 + ahead,
             historical: { sense.orientation(hand, atHostNs: $0) })
     }
 
@@ -297,6 +297,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// not the head of the frame it is sent in. Off: it showed nothing to the user, and a
     /// prediction that far carries a vibration of the head into the pose.
     private static let predictsForApps = CommandLine.arguments.contains("--app-prediction")
+    /// How much further ahead than Halliday's own frame a Quest app's hands are predicted: the
+    /// app draws them into a frame seen `GameBridge.lead` after the frame their pose was
+    /// published in (about 25 ms at 60 frames a second, 2026-11-30), and Halliday's OpenXR
+    /// runtime hands the app the pose as published. Unlike the head, which Halliday turns to
+    /// its newest orientation when the frame is shown, nothing corrects the hands afterwards.
+    /// Windows games' runtime predicts by itself. `--no-hand-lead` for without, to compare.
+    private static let handLeadOff = CommandLine.arguments.contains("--no-hand-lead")
+    private var gameHandLead: Double {
+        guard !Self.handLeadOff, QuestApps.shared.runningPackage != nil, let lead = game?.lead else { return 0 }
+        return min(max(lead, 0), 0.06)
+    }
     /// The head `lead` seconds after this frame is seen, as the tracker predicts it (the
     /// simulator's and a recording's heads are given as they are).
     private func headAhead(_ head: HeadPose, by lead: Double) -> HeadPose {
@@ -1912,6 +1923,8 @@ if !open, passthroughForVideo {
                 stick: state.stick)
             if let floorStick { game?.raise(by: floorStick) }
             if gameActive, let game {
+                let lead = gameHandLead
+                let predicted = lead > 0 ? sensePredicted(hand, state, now: now, ahead: lead) ?? predicted : predicted
                 let forward = head.orientation.act(SIMD3<Float>(0, 0, -1))
                 let heading = simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
                 let guess = head.position + heading.act(SIMD3(hand == .left ? -0.20 : 0.20, -0.30, -0.42))
