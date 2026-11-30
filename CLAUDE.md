@@ -404,6 +404,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   Its hands are predicted `GameBridge.lead` further ahead than Halliday's own frame
   (`AppDelegate.gameHandLead`, at most 60 ms): the native runtime hands an app the pose as
   published, and nothing corrects the hands once drawn; `--no-hand-lead` for without.
+  `KL_OVRP_TOUCH_FRAME=1`: an OVRPlugin app gets a Touch controller's tracked pose from the
+  grip (Klepton's `klovrp_grip_to_touch`, off by default under `KL_MOLTENVR`, measured by
+  Klepton on a PS VR2 Sense frontend); OpenXR apps take the grip as it is.
   To see what a Quest app's Java side does, `dexdump -d`
   (Android build-tools) on its `classes.dex`. `--app-web-log` logs the bridge's
   calls and the requests' addresses; `--quest-player-only` skips the web half. Before starting a

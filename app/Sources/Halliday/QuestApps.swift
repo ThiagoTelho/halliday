@@ -287,6 +287,13 @@ final class QuestApps: @unchecked Sendable {
         env["KL_UNTESTED"] = "1"
         // A NativeActivity's library, from the manifest (Unity and Unreal are found by theirs).
         if app.engine == "native", let library = app.nativeLibrary { env["KL_NATIVE_ACTIVITY_LIB"] = library }
+        // The controllers are Sense controllers, not a Quest's Touch: an app built on OVRPlugin
+        // is handed the pose a Touch controller's model is drawn around (its "tracked" origin,
+        // 20.6° of pitch and some centimetres off the OpenXR grip, plus the residual Klepton
+        // measured on its own PS VR2 Sense frontend), which Klepton leaves out under KL_MOLTENVR
+        // because MoltenVR streams a real Quest's. Apps built on OpenXR take the grip as it is.
+        // Without it an OVRPlugin app's hands were held at the wrong angle (2026-11-30).
+        env["KL_OVRP_TOUCH_FRAME"] = "1"
         // XR_FB_space_warp by name: some players stop without it, and one that gets it is
         // refused its motion-vector swapchain and draws every frame itself.
         env["KL_XR_SPACE_WARP"] = "1"
