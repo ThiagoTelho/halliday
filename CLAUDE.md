@@ -69,11 +69,14 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
 - Signing: `tools/create-signing-identity.sh` makes a local self-signed "Halliday Dev" identity; the
   Makefile signs with it when present (ad-hoc otherwise), always with the hardened runtime, so
   development runs behave as a release does: `app/Halliday.entitlements` (Apple Events, for the
-  Music panel, only) and, for the Quest runner in development only,
-  `app/QuestRunner-dev.entitlements` (library validation off: the local identity has no Team ID).
-  A release (`make release`) signs every Mach-O again with the Developer ID found in the keychain
-  (never named in the repo), hardened and timestamped; the runner then has no entitlements at
-  all (measured: a Quest app's player ran the same). `make quest-libs` (part of `make klepton`)
+  Music panel, only) and, for the Quest runner, `app/QuestRunner-dev.entitlements` (unsigned
+  executable memory: Klepton loads an app's ARM64 libraries itself, relocating them before making
+  them executable, and without it macOS kills the runner as the app starts, status 9 and
+  "CODE SIGNING: … rejecting invalid page" in the system log, as 0.1.2 did with every app; and
+  library validation off: the local identity has no Team ID). A release (`make release`) signs
+  every Mach-O again with the Developer ID found in the keychain (never named in the repo),
+  hardened and timestamped; the runner then gets `app/QuestRunner.entitlements` (unsigned
+  executable memory only). `make quest-libs` (part of `make klepton`)
   puts SDL3 beside the runner (`@executable_path`) and names the libraries `@rpath`;
   `tools/collect-licenses.sh` (the app rule) puts the licence of everything the bundle carries in
   `Contents/Resources/Licenses/` (libusb's LGPL, the crates', Klepton's, SDL3's, MoltenVK's,

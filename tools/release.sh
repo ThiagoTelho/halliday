@@ -2,7 +2,8 @@
 # make release: build/Halliday.app signed for distribution into build/release/Halliday.app.
 # Every Mach-O in the bundle gets this Mac's "Developer ID Application" identity, the hardened
 # runtime and a secure timestamp, innermost first; the app gets app/Halliday.entitlements. The
-# Quest runner gets no entitlements (one team's Developer ID passes library validation). Nothing
+# Quest runner gets app/QuestRunner.entitlements (unsigned executable memory, for the app libraries
+# Klepton loads itself; one team's Developer ID passes library validation). Nothing
 # here names a person: the identity is found in the keychain (RELEASE_ID to choose another).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +27,7 @@ APP="$OUT/Halliday.app"
 sign() { codesign --force --options runtime --timestamp --sign "$ID" "$@"; }
 
 for lib in "$APP"/Contents/Resources/quest/*.dylib; do sign "$lib"; done
-sign "$APP/Contents/Resources/quest/klepton-runner"
+sign --entitlements app/QuestRunner.entitlements "$APP/Contents/Resources/quest/klepton-runner"
 sign "$APP/Contents/Resources/quest/unzl"
 # Sparkle (the updater): its helper tool and app, then the framework.
 SPK="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
