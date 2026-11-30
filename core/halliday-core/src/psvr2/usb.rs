@@ -43,6 +43,25 @@ fn usb(step: &'static str) -> impl FnOnce(rusb::Error) -> UsbError {
     move |source| UsbError::Usb { step, source }
 }
 
+/// The one libusb context of the process, made at first use and never ended.
+///
+/// A context per open, ended when the headset let go, crashed the app: ending a context
+/// (`libusb_exit`) walks its list of devices without the lock macOS's hotplug thread takes to
+/// remove one, and the headset leaving at that moment (it errors out of its reads as it goes)
+/// unlinked the same entry twice (libusb 1.0.27, `usbi_hotplug_exit`). A context that lives as
+/// long as the process is never ended while a device can leave, and the searching loop no longer
+/// starts and ends one every second.
+fn context() -> Result<Context, UsbError> {
+    static CONTEXT: std::sync::Mutex<Option<Context>> = std::sync::Mutex::new(None);
+    let mut held = CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ctx) = held.as_ref() {
+        return Ok(ctx.clone());
+    }
+    let ctx = Context::new().map_err(usb("create a libusb context"))?;
+    *held = Some(ctx.clone());
+    Ok(ctx)
+}
+
 /// A PS VR2 headset found on USB, with its basic descriptor facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadsetInfo {
@@ -53,7 +72,7 @@ pub struct HeadsetInfo {
 
 /// Lists PS VR2 headsets currently on USB, without opening them.
 pub fn find_headsets() -> Result<Vec<HeadsetInfo>, UsbError> {
-    let ctx = Context::new().map_err(usb("create a libusb context"))?;
+    let ctx = context()?;
     let devices = ctx.devices().map_err(usb("list USB devices"))?;
     let mut found = Vec::new();
     for dev in devices.iter() {
@@ -88,7 +107,7 @@ impl Headset {
     /// it has stopped answering (it then refuses its interfaces, and `open` fails). libusb may
     /// block about 10 s.
     pub fn reset_device() -> Result<(), UsbError> {
-        let ctx = Context::new().map_err(usb("create a libusb context"))?;
+        let ctx = context()?;
         let handle = ctx
             .open_device_with_vid_pid(USB_VENDOR_ID, USB_PRODUCT_ID)
             .ok_or(UsbError::NotFound)?;
@@ -96,7 +115,7 @@ impl Headset {
     }
 
     pub fn open() -> Result<Headset, UsbError> {
-        let ctx = Context::new().map_err(usb("create a libusb context"))?;
+        let ctx = context()?;
         let handle = ctx
             .open_device_with_vid_pid(USB_VENDOR_ID, USB_PRODUCT_ID)
             .ok_or(UsbError::NotFound)?;

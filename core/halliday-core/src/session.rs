@@ -618,15 +618,7 @@ mod usb {
     fn reset_headset() {
         // Re-open without claiming, just to reset: libusb may block ~10 s, so do it on its own thread.
         thread::spawn(|| {
-            if let Ok(ctx) = rusb::Context::new() {
-                use rusb::UsbContext;
-                if let Some(h) = ctx.open_device_with_vid_pid(
-                    crate::psvr2::USB_VENDOR_ID,
-                    crate::psvr2::USB_PRODUCT_ID,
-                ) {
-                    let _ = h.reset();
-                }
-            }
+            let _ = Headset::reset_device();
         });
     }
 
