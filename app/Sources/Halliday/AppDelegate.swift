@@ -4550,8 +4550,9 @@ if !open, passthroughForVideo {
     /// Renderer-independent system mix; output is pinned to the headset.
     /// Polling notices unplug/reconnect and a manually changed Mac output.
     private func updateGameAudio() {
+        // A Quest app playing straight to the headset needs no capture (`QuestApps.launch`).
         systemGameAudio.setState(enabled: Settings.shared.gameSystemAudio,
-            gameActive: game?.isPresenting == true,
+            gameActive: game?.isPresenting == true && !QuestApps.shared.soundInHeadset,
             psvrConnected: onHeadset && headsetDisplayNow != nil && usb?.headset.linkState == .connected,
             volume: playerMuted ? 0 : Settings.shared.volume)
     }

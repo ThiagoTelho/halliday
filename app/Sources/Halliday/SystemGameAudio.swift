@@ -103,6 +103,16 @@ final class SystemGameAudio {
     /// Invalidate pending asynchronous starts as well as active capture/playback.
     func stop() { invalidate(); failedKey = nil; publish(.inactive) }
 
+    /// The PS VR2's own audio output (its Core Audio UID), when it is there: a player Halliday
+    /// starts itself (a Quest app's) plays straight to it, so no capture of the Mac's mix runs.
+    /// A capture puts macOS's recording indicator on the headset's display, which then has its
+    /// frames composited by the window server: later and uneven (measured 2026-11-30 with a
+    /// Quest app, 33 to 40 ms from the head's orientation to the eyes against 27 without, and
+    /// 11 to 15 refreshes lost in 600 while worn).
+    nonisolated static func headsetOutputUID() -> String? {
+        SystemAudioHardware.inventory().devices.filter(\.isPSVR2Output).sorted(by: { $0.id < $1.id }).first?.uid
+    }
+
     private func invalidate() {
         generation &+= 1
         task?.cancel(); task = nil

@@ -566,10 +566,20 @@ index 218f927..9fbab90 100644
      E("pthread_attr_getstacksize", klb_pthread_attr_getstacksize),
      E("pthread_attr_setdetachstate", klb_pthread_attr_setdetachstate),
 diff --git a/source/runtime/media/kl_audio.c b/source/runtime/media/kl_audio.c
-index 992b4f1..5c04b99 100644
+index 992b4f1..77b5469 100644
 --- a/source/runtime/media/kl_audio.c
 +++ b/source/runtime/media/kl_audio.c
-@@ -444,6 +444,40 @@ static void nap_ms(unsigned ms) {
+@@ -23,6 +23,9 @@
+ 
+ #include <TargetConditionals.h>
+ #include <AudioToolbox/AudioToolbox.h>
++#if TARGET_OS_OSX
++#include <CoreAudio/CoreAudio.h>
++#endif
+ 
+ #include "klepton.h"
+ #include "kl_key.h"
+@@ -444,6 +447,40 @@ static void nap_ms(unsigned ms) {
      nanosleep(&ts, NULL);
  }
  
@@ -610,7 +620,7 @@ index 992b4f1..5c04b99 100644
  // ---- the render callback ----
  //
  // Everything here is a load, a memcpy and a store. No locks, no allocation, no
-@@ -494,6 +528,17 @@ static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *flags,
+@@ -494,6 +531,17 @@ static OSStatus render_cb(void *ref, AudioUnitRenderActionFlags *flags,
              atomic_fetch_add_explicit(&g_underruns, 1, memory_order_relaxed);
          }
      }
@@ -628,7 +638,72 @@ index 992b4f1..5c04b99 100644
      atomic_fetch_add_explicit(&g_frames_played, take, memory_order_relaxed);
      atomic_store_explicit(&g_r, r + take, memory_order_release);
      return noErr;
-@@ -837,6 +882,8 @@ static void sink_env(void) {
+@@ -530,11 +578,50 @@ static double measure_device_rate(AudioUnit u) {
+     return 0.0;
+ }
+ 
++#if TARGET_OS_OSX
++// KL_AUDIO_DEVICE_UID names the output device by its Core Audio UID: the guest
++// plays there whatever the Mac's default output is (a host showing it in a
++// headset sends it to the headset's own audio, with no capture of the Mac's
++// mix). Unset, or no such device, the default output as before.
++static AudioDeviceID device_by_uid(void) {
++    const char *uid = kl_env_str("KL_AUDIO_DEVICE_UID", NULL);
++    if (!uid || !*uid) return kAudioObjectUnknown;
++    CFStringRef want = CFStringCreateWithCString(NULL, uid, kCFStringEncodingUTF8);
++    if (!want) return kAudioObjectUnknown;
++    AudioDeviceID found = kAudioObjectUnknown;
++    AudioObjectPropertyAddress all = {kAudioHardwarePropertyDevices,
++        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++    UInt32 sz = 0;
++    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &all, 0, NULL, &sz) == noErr && sz) {
++        AudioDeviceID *ids = malloc(sz);
++        if (ids && AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, NULL, &sz, ids) == noErr) {
++            AudioObjectPropertyAddress uid_addr = {kAudioDevicePropertyDeviceUID,
++                kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
++            for (UInt32 i = 0; i < sz / sizeof *ids && found == kAudioObjectUnknown; i++) {
++                CFStringRef name = NULL;
++                UInt32 nsz = sizeof name;
++                if (AudioObjectGetPropertyData(ids[i], &uid_addr, 0, NULL, &nsz, &name) == noErr && name) {
++                    if (CFStringCompare(name, want, 0) == kCFCompareEqualTo) found = ids[i];
++                    CFRelease(name);
++                }
++            }
++        }
++        free(ids);
++    }
++    CFRelease(want);
++    fprintf(stderr, "  [au] output device %s: %s\n", uid,
++            found == kAudioObjectUnknown ? "not found, the default output instead" : "found");
++    return found;
++}
++#endif
++
+ static int unit_create(void) {
+     AudioComponentDescription desc = {0};
+     desc.componentType = kAudioUnitType_Output;
+ #if TARGET_OS_OSX
+-    desc.componentSubType = kAudioUnitSubType_DefaultOutput;
++    AudioDeviceID device = device_by_uid();
++    desc.componentSubType = device != kAudioObjectUnknown ? kAudioUnitSubType_HALOutput
++                                                          : kAudioUnitSubType_DefaultOutput;
+ #else
+     desc.componentSubType = kAudioUnitSubType_RemoteIO;
+ #endif
+@@ -543,6 +630,12 @@ static int unit_create(void) {
+     AudioComponent comp = AudioComponentFindNext(NULL, &desc);
+     if (!comp) { fprintf(stderr, "  [au] no output AudioComponent\n"); return -1; }
+     CHECK(AudioComponentInstanceNew(comp, &g_unit), "AudioComponentInstanceNew");
++#if TARGET_OS_OSX
++    if (device != kAudioObjectUnknown)
++        CHECK(AudioUnitSetProperty(g_unit, kAudioOutputUnitProperty_CurrentDevice,
++                                   kAudioUnitScope_Global, 0, &device, sizeof device),
++              "SetProperty(CurrentDevice)");
++#endif
+ 
+     double hw = measure_device_rate(g_unit);
+     if (hw <= 0.0) hw = g_session_rate > 0.0 ? g_session_rate : (double)g_in_rate;
+@@ -837,6 +930,8 @@ static void sink_env(void) {
      // See pacing_reader. LES MILLS BODYCOMBAT.
      g_smooth   = kl_env_on("KL_AUDIO_SMOOTH", target_is(t, "x4015163475201433"));
      g_steal_ms = kl_env_int("KL_AUDIO_STEAL_MS", 2000);
@@ -637,7 +712,7 @@ index 992b4f1..5c04b99 100644
      if (g_mix_all)
          fprintf(stderr, "  [au] KL_AUDIO_MIX_SOURCES=1 — every guest audio stream "
                          "is mixed into the output, each converted from its own "
-@@ -1355,6 +1402,7 @@ static void *watchdog_thread(void *unused) {
+@@ -1355,6 +1450,7 @@ static void *watchdog_thread(void *unused) {
      pthread_setname_np("klepton-audio-watchdog");
      for (;;) {
          nap_ms(250);

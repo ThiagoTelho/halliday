@@ -214,6 +214,9 @@ final class QuestApps: @unchecked Sendable {
     }
 
     var runningPackage: String? { lock.lock(); defer { lock.unlock() }; return running?.package }
+    /// Whether the running app's sound goes straight to the headset (`KL_AUDIO_DEVICE_UID`).
+    var soundInHeadset: Bool { lock.lock(); defer { lock.unlock() }; return running != nil && playsToHeadset }
+    private var playsToHeadset = false
 
     /// Starts an app. `session`: for an app that is told what to play by its other half, the
     /// file holding what it was handed. `ended` is called (on any thread) when its process goes.
@@ -317,8 +320,13 @@ final class QuestApps: @unchecked Sendable {
         // Its sound's level is Halliday's to set, also while it plays (the volume keys).
         Self.setVolume(min(max(UserDefaults.standard.object(forKey: "volume") as? Float ?? 0.5, 0), 1)) // Settings.volume
         env["KL_AUDIO_VOLUME_FILE"] = Self.volumeFile.path
+        // Its sound goes straight to the headset's own audio output when the headset is there,
+        // so Halliday needn't capture the Mac's mix to carry it there (`updateGameAudio`): a
+        // capture has the headset's frames composited, later and uneven.
+        if let uid = SystemGameAudio.headsetOutputUID() { env["KL_AUDIO_DEVICE_UID"] = uid }
         // This app's own settings last: they may change any of the above.
         for (name, value) in settings.runner where name.hasPrefix("KL_") { env[name] = value }
+        let toHeadset = !(env["KL_AUDIO_DEVICE_UID"] ?? "").isEmpty
         let process = Process()
         process.executableURL = runtime.appendingPathComponent("klepton-runner")
         process.arguments = ["game/lib/arm64-v8a"]
@@ -341,6 +349,7 @@ final class QuestApps: @unchecked Sendable {
         try process.run()
         lock.lock()
         running = (app.package, process)
+        playsToHeadset = toHeadset
         lock.unlock()
     }
 

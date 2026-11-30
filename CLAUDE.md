@@ -395,6 +395,15 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   video's bar, and the Mac's volume keys (`AppDelegate.volumeKey`) while the Mac's output has no
   volume itself, as the headset's DisplayPort sound, which plays everything at full. A browser
   page's or a Mac window's sound is not Halliday's to set.
+  A Quest app's sound goes straight to the headset's own output (`KL_AUDIO_DEVICE_UID`, the
+  device's Core Audio UID from `SystemGameAudio.headsetOutputUID`, a HAL output unit in the
+  patch's `kl_audio.c`), and "Game audio in PS VR2" captures nothing while it plays
+  (`QuestApps.soundInHeadset`): the capture put macOS's recording indicator on the headset's
+  display, and its frames went through the window server, later and uneven (2026-11-30).
+  The runtime's `[halliday-openxr] 600 frames` line (in the app's `latest.log`) says how often
+  a frame is submitted and what its readback and copy into the bridge cost. The GPU's clock
+  and busy time without root: IOReport's "GPU Stats" / "GPU Performance States" (`GPUPH`), the
+  frequencies in the pmgr's `voltage-states9`; with a Quest app it ran at its full 1398 MHz.
   To run a Quest app's player without Halliday's window, on a bridge of its own: the
   environment `QuestApps.launch` sets, with `HALLIDAY_BRIDGE` naming a file and
   `halliday-probe game-host` on the same file. A Quest app is asked for the panel's own size an eye
