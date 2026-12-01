@@ -46,6 +46,7 @@ Everything Halliday keeps is a plain file in your user folder. Nothing is synced
 | Halliday's OpenXR runtime for Windows VR games and the small router in front of it, and a status file the router reads to choose between Halliday and the runtime a game used before (whether Halliday is ready, whether the headset is worn; nothing else) | `~/Library/Application Support/Halliday/OpenVR/`, its `runtime-policy.json` and `AutoOpenXR/` |
 | Pointing a CrossOver bottle at that runtime, only when you ask: the OpenXR runtime key in the bottle's own registry, and a receipt of what it held before, which removing Halliday from the bottle puts back | `halliday-openxr-state.json` in that bottle |
 | MKV files repacked for playing | `~/Library/Caches/Halliday/Repacked/` |
+| Videos converted for playing, when macOS can't decode their picture (AV1, VP9…): a copy of each, as large as the video | `~/Library/Caches/Halliday/Converted/` |
 | Whether update checks are on and when the last one was; an update you chose to install, until it is in place, and its notes, until you have read them in the companion | Halliday's preferences, and `~/Library/Caches/app.halliday.Halliday/org.sparkle-project.Sparkle/` |
 | Cookies and data of the sites you visit (as in any browser) | WebKit's store for Halliday, under `~/Library/WebKit/` and `~/Library/Caches/` |
 | A log of what Halliday did, for fixing problems (app names and window titles, the hosts of VR pages, notices, which programs used the GPU). **Keep logs** in the companion's Overview turns it off, with the Quest apps' run logs, and deletes the logs already written. **Hide app names in logs** (on unless you turn it off) names each Quest app by a pseudonym, Game 1, Game 2… in the order they were installed (the companion's Apps shows which is which), and the files you install from are logged by their kind only. Windows games and Mac windows are still named | `~/Library/Logs/Halliday.log`, and the run before as `Halliday.previous.log` |
@@ -117,7 +118,7 @@ on your Mac.
   else is sent, and nothing is installed before you have seen what the extension is.
 - **WebKit**, the engine of Halliday's browser and of Safari, may check addresses against lists of
   fraudulent sites through Apple. That is part of macOS, not of Halliday.
-- **ffmpeg**, if you install it for MKV files, runs on your Mac and doesn't go online.
+- **ffmpeg**, if you install it for MKV files and videos macOS can't decode, runs on your Mac and doesn't go online.
 - **Updates**, only if you ask: setup asks once whether Halliday should check for updates
   automatically, and the answer is no until you say yes (you can change it any time in the
   companion's Overview, or check once from the app menu's "Check for Updates…"). A check asks

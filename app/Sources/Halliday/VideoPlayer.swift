@@ -34,6 +34,9 @@ final class VideoPlayer {
     private var endObserver: NSObjectProtocol?
     /// Called with a message for the user and whether it is a problem.
     var onNotice: ((String, Bool) -> Void)?
+    /// Opens so far, so a conversion that ends after another open (or a close) is let go.
+    private var openCount = 0
+    private var conversion: VideoConversion.Job?
     /// Called with the subtitle to show now (nil: none).
     var onSubtitle: ((String?) -> Void)?
 
@@ -322,6 +325,8 @@ final class VideoPlayer {
     func open(_ url: URL, head: HeadPose, cookies: [HTTPCookie] = [], headers: [String: String] = [:],
               nameHint: String? = nil, startAt: Double = 0) async {
         close()
+        openCount &+= 1
+        let opening = openCount, original = url
         // Matroska: macOS can't read the container. With ffmpeg on the Mac its streams are repacked
         // into an MP4 (no re-encoding of the picture), once, and that is played.
         var url = url, nameHint = nameHint
@@ -338,6 +343,39 @@ final class VideoPlayer {
             }
             nameHint = nameHint ?? url.lastPathComponent
             url = repacked
+        }
+        // A picture macOS can't decode (AV1 before the M3, VP9, 10-bit H.264…): only its sound
+        // would play. Converted once through ffmpeg, and the copy played (VideoConversion.swift).
+        if url.isFileURL, !(await VideoConversion.decodable(url)) {
+            let name = original.deletingPathExtension().lastPathComponent
+            if let copy = VideoConversion.existingCopy(of: original) {
+                url = copy
+            } else {
+                guard VideoConversion.ffmpeg != nil else {
+                    onNotice?("\(name) is in a format macOS can't decode. With ffmpeg on the Mac (brew install ffmpeg), Halliday converts it to play it", true)
+                    return
+                }
+                let duration = (try? await AVURLAsset(url: url).load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+                let job = VideoConversion.Job()
+                conversion = job
+                log("[video] converting a video whose picture macOS can't decode (\(Int(duration)) s)")
+                onNotice?("Converting \(name) for this Mac: its picture is in a format macOS can't decode. Only the first time", false)
+                let converted = await job.run(original, duration: duration) { [weak self] done, left in
+                    guard let self, self.openCount == opening else { return }
+                    let rest = left < 60 ? "less than a minute" : "about \(Int((left / 60).rounded(.up))) min"
+                    self.onNotice?("Converting \(name): \(Int(done * 100)) %, \(rest) left", false)
+                }
+                // Another video opened, or this one closed, meanwhile: that stopped it.
+                guard openCount == opening else { return }
+                conversion = nil
+                guard let converted else {
+                    onNotice?("\(name) couldn't be converted", true)
+                    return
+                }
+                log("[video] converted")
+                url = converted
+            }
+            nameHint = nameHint ?? original.lastPathComponent
         }
         var options: [String: Any] = [:]
         if !cookies.isEmpty { options[AVURLAssetHTTPCookiesKey] = cookies }
@@ -425,6 +463,10 @@ final class VideoPlayer {
     }
 
     func close() {
+        // A conversion under way is for the video being closed (and the open waiting on it lets go).
+        openCount &+= 1
+        conversion?.cancel()
+        conversion = nil
         let wasOpen = player != nil
         saveResumePosition()
         defer { if wasOpen { onOpenChange?(false) } }
@@ -604,9 +646,7 @@ final class VideoPlayer {
 
     // --- Matroska through ffmpeg ---
 
-    private static var ffmpegPath: String? {
-        ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
+    private static var ffmpegPath: String? { VideoConversion.ffmpeg }
 
     /// Repacks `source` (an MKV) into an MP4 in the caches folder: the picture is copied as it is,
     /// the sound becomes AAC, and its first text subtitle track is written beside it as .srt. Kept
