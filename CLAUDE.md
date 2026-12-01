@@ -928,13 +928,18 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   beside the file: `SubtitleCue`; drawn by `SubtitlePanel`; C or the bar's button cycles), audio
   tracks, HDR tracks tone-mapped in `yuv_fs` (`YUVParams.range.w`), MKV repacked through ffmpeg when
   it is installed (`VideoPlayer.repack`, into Caches/Halliday/Repacked). A video whose picture
-  macOS can't decode (AV1 before the M3, VP9, 10-bit H.264: Finder shows no picture, AVPlayer
-  plays the sound alone; its video track's `isPlayable` is false) is converted once through
-  ffmpeg to HEVC on the Mac's hardware encoder when opened (`VideoConversion.swift`: `Job`,
-  progress notices, cancelled by closing or opening another; into Caches/Halliday/Converted,
-  keyed by size and date, reused), and the wall's pictures of such files come through ffmpeg
-  (`VideoConversion.picture`, the key frame before the moment; or from the converted copy).
-  About 1.4× real time at 4K on an M2 Pro.
+  macOS refuses (Finder shows no picture, AVPlayer plays the sound alone; its video track's
+  `isPlayable` is false): HEVC labelled `hev1` (the same picture as `hvc1`, which alone macOS
+  accepts; VLC takes both) whose `hvcC` holds its parameter sets is played as it is, through a
+  resource loader that reads the sample entry's label as `hvc1` (`RelabeledVideo.swift`, the
+  scheme `halliday-hvc1`, also for the wall's pictures and the scrub preview: nothing copied,
+  the file untouched; found 2026-12-01 with the user's videos). A codec the Mac can't decode at
+  all (AV1 before the M3, VP9, 10-bit H.264) gets a notice with an estimate and a Convert button
+  (`VideoPlayer.onAsk`; never started unasked: a long 8K video took hours): ffmpeg to HEVC on the
+  hardware encoder (`VideoConversion.swift`: `Job`, progress notices, cancelled by closing or
+  opening another; into Caches/Halliday/Converted, keyed by size and date, reused), about 1.4×
+  real time at 4K on an M2 Pro; the wall's pictures of such files come through ffmpeg
+  (`VideoConversion.picture`, the key frame before the moment, or the converted copy).
 - `GameBridge.swift`: a VR game under Wine through Halliday's OpenVR runtime: installs the DLL in
   Application Support/Halliday/OpenVR, publishes the head and two emulated Vive wands, blits the
   game's frames (wrapped Metal buffer over the shared file) and gives `AppDelegate` a `View` each

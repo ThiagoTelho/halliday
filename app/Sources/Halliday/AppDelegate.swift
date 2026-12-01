@@ -524,6 +524,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
             }
             lastDockClock = 0
         }
+        video?.onAsk = { [weak self] text, title, run in
+            self?.notify(text, symbol: "film", kind: .warning, action: (title, run), seconds: 20)
+        }
         video?.onNotice = { [weak self] text, problem in
             self?.notify(text, kind: problem ? .warning : .progress, seconds: problem ? nil : 60)
         }

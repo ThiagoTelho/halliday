@@ -40,20 +40,23 @@ enum VideoConversion {
     }
 
     /// A picture of a video at about `seconds` in, no wider than `width`: through macOS when it
-    /// can decode it, else from its converted copy, else through ffmpeg (the key frame before
+    /// can decode it (read as hvc1 for HEVC labelled hev1), else from its converted copy, else through ffmpeg (the key frame before
     /// that moment: quick even at 8K). Nil when none of them can.
     static func picture(of url: URL, at seconds: Double, maxSize: CGSize, tolerance: Double) async -> CGImage? {
-        func generated(_ u: URL) async -> CGImage? {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: u))
+        func generated(_ asset: AVURLAsset) async -> CGImage? {
+            let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = maxSize
             generator.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: tolerance, preferredTimescale: 600)
             return try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
         }
-        if let image = await generated(url) { return image }
+        if let image = await generated(AVURLAsset(url: url)) { return image }
         guard url.isFileURL else { return nil }
-        if let copy = existingCopy(of: url), let image = await generated(copy) { return image }
+        // HEVC labelled hev1: through the relabelling reader (RelabeledVideo.swift).
+        if let r = await Task.detached(priority: .utility, operation: { RelabeledVideo.relabeled(url) }).value,
+           let image = await generated(r.asset()) { return image }
+        if let copy = existingCopy(of: url), let image = await generated(AVURLAsset(url: copy)) { return image }
         guard let ffmpeg else { return nil }
         let width = Int(maxSize.width)
         return await Task.detached(priority: .utility) {

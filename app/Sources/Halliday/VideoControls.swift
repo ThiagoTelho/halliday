@@ -45,7 +45,7 @@ final class VideoControls: VRPanel {
         if let preview, abs(preview.time - time) < max(1, video.duration / 300) { return }
         previewWanted = time
         if previewerURL != url {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            let generator = AVAssetImageGenerator(asset: RelabeledVideo.asset(for: url))
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 900, height: 520)
             // The nearest picture the file can give quickly, not the exact frame.

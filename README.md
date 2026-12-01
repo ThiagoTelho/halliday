@@ -86,7 +86,7 @@ player with **Watch in VR**.
 
 360°, 180°, fisheye and flat; 2D or 3D, side by side or top and bottom. Your videos are a wall of
 large pictures that come alive under the pointer, with how far you watched and what is left.
-Subtitles (from the file or an `.srt` beside it), audio tracks, HDR, MKV, AV1 and VP9 through ffmpeg, a seek
+Subtitles (from the file or an `.srt` beside it), audio tracks, HDR, MKV through ffmpeg, HEVC labelled `hev1`, a seek
 bar that previews the picture, a screen you can make larger or smaller and tilt, *Continue watching*, and the next video of the
 folder at the end. Videos made for passthrough (a green, blue or black backdrop, or a mask in the
 frame) can put the room behind the picture, with the backdrop found in the video by itself.
@@ -298,10 +298,10 @@ what is kept where, what each macOS permission is for, and what other services c
    web. The first time, its companion window walks you through setting up.
 
 Everything Halliday needs is inside the app, including what runs Quest apps; nothing else to
-install. One optional extra: MKV videos, and videos whose picture macOS can't decode (AV1 on
-Macs before the M3, VP9), play once [ffmpeg](https://ffmpeg.org) is on the Mac
-(`brew install ffmpeg`): an MKV is repacked, and such a video converted once, the first time it
-is opened.
+install. One optional extra: MKV videos play once [ffmpeg](https://ffmpeg.org) is on the Mac
+(`brew install ffmpeg`), as macOS can't read MKV itself; with it, a video whose picture macOS
+can't decode (AV1 on Macs before the M3, VP9) can also be converted once, when you choose to.
+HEVC labelled `hev1`, which macOS refuses, plays as it is.
 
 **Or build it from source** (optional), with Rust and the Xcode Command Line Tools:
 
