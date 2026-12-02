@@ -343,6 +343,14 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   one). To try installs without touching the real folder: `CFFIXED_USER_HOME=DIR halliday
   --install-apk FILE` (the runner's bridge still follows `HOME`). The runner is a child
   process, ended with Halliday. Klepton's settings (`KL_*`) are set in `QuestApps.launch`.
+  `launch` also sets what Klepton's own launcher sets for every app (its
+  `launcher/shared-runtime.json` and `runtime_policy.py`; since 2026-12-02): no watchdog
+  (`KL_ALARM=0`), the rendered cone mapped onto the display's (`KL_MOLTENVR_NATIVE_CONE`: Unity's
+  OculusXR plugin is told both eyes' union), `KL_MOLTENVR_RECENTER_WATCH`, video inside apps
+  (`KL_VK_VIDEO_IMPORT`, `KL_MEDIA_EXTRACTOR`, `KL_VTDEC_BGRA`), `KL_VK_VIN_SEPARATE_OFFSETS`,
+  `KL_VK_VIN_FILL` for Unreal, `KL_GL_MSRTT` for a Unity app carrying `libUnityOpenXR.so`,
+  `KL_VK_EYE_CHECK=0`; not its `KL_NET_OFFLINE`. In an app's `settings.json`, a `"runner"`
+  setting with an empty value takes that setting away (some are on by being there at all).
   Apps that draw with OpenGL ES (most older Unity apps) need ANGLE, OpenGL ES on Metal, which
   `make quest-libs` puts beside the runner: built from source in
   `reference/klepton-moltenvr/vendor/out/Release` when it has been (the fork's `make

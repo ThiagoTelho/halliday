@@ -653,6 +653,33 @@ final class QuestApps: @unchecked Sendable {
         env["HALLIDAY_EYE_SIZE"] = a.firstIndex(of: "--quest-eye").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "\(even(full.width))x\(even(full.height))"
         // Klepton's general way in: no table entry, its answers for apps it hasn't met.
         env["KL_UNTESTED"] = "1"
+        // What Klepton's own launcher sets for every app (its release's shared environment,
+        // `launcher/shared-runtime.json`, and `runtime_policy.py`), the network aside (Halliday's
+        // apps are online, below):
+        // - no watchdog: a large app's first load (its data file, its shaders) can pass the
+        //   20 s and 60 s Klepton allows otherwise, and was ended for it;
+        env["KL_ALARM"] = "0"
+        // - the picture an app rendered is mapped from the cone it rendered with onto the
+        //   display's own: Unity's OculusXR plugin is told both eyes' union, and stretched
+        //   over each eye's narrower cone without this, everything sat a little off;
+        env["KL_MOLTENVR_NATIVE_CONE"] = "1"
+        env["KL_MOLTENVR_RECENTER_WATCH"] = "1"
+        // - video inside apps (intro clips, players), on Vulkan as on OpenGL ES;
+        env["KL_VK_VIDEO_IMPORT"] = "1"
+        env["KL_MEDIA_EXTRACTOR"] = "1"
+        env["KL_VTDEC_BGRA"] = "1"
+        // - a pipeline MoltenVK refuses for a vertex input the shader reads and the pipeline
+        //   doesn't give is made again with zeroes there (Unreal; the rest untouched), each
+        //   zero input apart;
+        env["KL_VK_VIN_SEPARATE_OFFSETS"] = "1"
+        if app.engine == "Unreal" { env["KL_VK_VIN_FILL"] = "1" }
+        // - Unity's OpenXR plugin on OpenGL ES renders single-pass with multisampling, whose
+        //   eye framebuffers are incomplete unless the implicit-resolve extensions come together;
+        if app.engine == "Unity", fm.fileExists(atPath: app.folder.appendingPathComponent("payload/lib/arm64-v8a/libUnityOpenXR.so").path) {
+            env["KL_GL_MSRTT"] = "1"
+        }
+        // - and no diagnostic read-backs of the eyes.
+        env["KL_VK_EYE_CHECK"] = "0"
         // Its data files: in /sdcard/Android/obb/<package>, and shown in what getObbDir()
         // answers. Unreal looks for its own in the first (Klepton's runner takes `obb` for it
         // unless told, as Klepton's own launcher tells it).
@@ -704,7 +731,8 @@ final class QuestApps: @unchecked Sendable {
         // capture has the headset's frames composited, later and uneven.
         if let uid = SystemGameAudio.headsetOutputUID() { env["KL_AUDIO_DEVICE_UID"] = uid }
         // This app's own settings last: they may change any of the above.
-        for (name, value) in settings.runner where name.hasPrefix("KL_") { env[name] = value }
+        // (An empty value takes a setting away: some are on by being there at all.)
+        for (name, value) in settings.runner where name.hasPrefix("KL_") { env[name] = value.isEmpty ? nil : value }
         let toHeadset = !(env["KL_AUDIO_DEVICE_UID"] ?? "").isEmpty
         // A crash's report reaches Halliday with the rest of what it prints, not a copy of its
         // own in /tmp (Klepton's default: readable by anyone on the Mac, and unfiltered).
