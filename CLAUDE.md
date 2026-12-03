@@ -963,7 +963,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   shows where its alpha is clear; any other game's picture is replaced by the room.
   `halliday-probe game-peek` says how much of a frame's alpha is clear.
 - Sense controllers in the app (`AppDelegate.updateSense`, once per frame): the hand that last
-  pulled a trigger or grip has the pointer until the mouse moves; its aim is its orientation,
+  pulled a trigger or grip has the pointer until the mouse moves. A held trigger keeps its
+  originating hand through release, and the missed mouse-up recovery only checks physical mouse
+  presses. Its aim is its orientation,
   predicted to when the frame is seen (`sensePredicted`), times a tilt and a heading per hand
   (`calibrateSense`: the heading at each controller's connection and at every recenter, the tilt
   too through "Calibrate pointer" (`calibratePointerSoon`, three seconds to point at the middle of
@@ -972,7 +974,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   still leaves from the head, aimed at what the hand's own ray meets when the cameras see the
   hand (4 m out when it meets nothing), so near panels are hit where the saber shows; on a Mac
   window the controller posts the mouse's events itself (`MouseOwner.controllerRelease`,
-  `controllerMoved`, `controllerScroll`: the tap only sees a real mouse). Unseen, the saber is
+  `controllerMoved`, `controllerScroll`: the tap passes the marked events through). A native drag
+  shares one Quartz event number across down, drag and up and carries deltas from its last point.
+  Unseen, the saber is
   drawn from a guessed place beside the body, `fromHand`, which also draws its hilt in the scene shader.
   Trigger and grip go through `clickedInView` / `releasedInView`, the stick through `scrolled`.
   `--no-sense` leaves the controllers alone.

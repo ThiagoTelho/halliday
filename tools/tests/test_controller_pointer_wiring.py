@@ -33,10 +33,9 @@ assert 'gamePresenting: game?.isPresenting == true' in body(app, 'private func k
 physical = app[app.index('final class HeadsetWindow:'):app.index('final class PreviewWindow:')]
 assert 'canBecomeKey: Bool { false }' in physical and 'canBecomeMain: Bool { false }' in physical
 assert 'owned || window is HeadsetWindow' in body(app, 'func mouseOwnershipChanged(')
-for name in ['func controllerMoved()', 'func controllerRelease(', 'func controllerScroll(']:
-    source = body(owner, name)
-    assert source.index('mayPostControllerEvents') < source.index('CGEvent(')
-post = body(owner, 'private func repost(')
+for name in ['func controllerMoved()', 'func controllerScroll(']:
+    assert 'mayPostControllerEvents' in body(owner, name)
+post = body(owner, 'private func enqueue(')
 assert post.index('eventSequence.accepts(generation)') < post.index('box.event.post(')
 raise_body = body(owner, 'private func raise(')
 assert raise_body.count('acceptsNativeAction(generation)') >= 3, 'queued native raises must also retire'
@@ -45,6 +44,17 @@ assert 'eventSequence.end()' in stop and 'pressedRightWindow = nil' in stop
 assert stop.index('if !preserveCursor') < stop.index('CGWarpMouseCursorPosition')
 assert 'if hidesDesktopCursor' in body(view, 'override func resetCursorRects()')
 print('PASS: source wiring protects game + dashboard OS event/focus/cursor paths and retains local VR panel dispatch; no app, cursor or HID calls executed')
+
+recovery = body(app, 'private func recoverLostRelease()')
+assert recovery.index('senseTrigger.allowsMouseRelease') < recovery.index('NSEvent.pressedMouseButtons')
+sense = body(app, 'private func updateSense(')
+assert sense.index('senseTrigger.begin(hand)') < sense.index('clickedInView(rightButton: false, source: .sense)')
+release = body(app, 'private func releaseSenseTrigger(')
+assert release.index('senseTrigger.end(hand)') < release.index('releasedInView(')
+move = body(owner, 'func controllerMoved()')
+assert move.index('hasPostedDown(') < move.index('gesture.drag(')
+assert post.index('box.event.post(') < post.index('pendingControllerUps.removeValue(') < post.index('up.post(')
+print('PASS: Sense hold bypasses physical mouse recovery and native drags and quick releases follow down')
 
 resume = body(app, 'private func restoreGameFocusAfterResume()')
 assert resume.index('GameResumeFocus.shouldActivate') < resume.index('.activate()')

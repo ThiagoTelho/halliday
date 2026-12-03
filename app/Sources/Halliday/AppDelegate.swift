@@ -56,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     private var performanceHUDCollecting = false
     private let systemGameAudio = SystemGameAudio()
     private var senseHand = SenseControllers.Hand.right
+    private var senseTrigger = SenseTriggerCapture<SenseControllers.Hand>()
+    private weak var sensePressedPanel: VRPanel?
+    private var senseGripHand: SenseControllers.Hand?
     private var senseButtons: [SenseControllers.Hand: SenseControllers.Buttons] = [:]
     private var senseSeeded: Set<SenseControllers.Hand> = []
     /// When a controller last moved or was pressed: it has the pointer until the mouse moves.
@@ -1297,16 +1300,21 @@ if !open, passthroughForVideo {
         }
     }
 
-    /// The mouse button went up over the preview (the release of a click that stayed in Halliday).
-    func releasedInView(rightButton: Bool) {
+    /// Ends a pointer press that stayed in Halliday.
+    func releasedInView(rightButton: Bool, cancelled: Bool = false) {
+        guard rightButton || senseTrigger.allowsMouseRelease else { return }
         if let game {
             if rightButton { game.grip[0] = false } else { game.trigger[0] = false }
         }
         if !rightButton, let browser, browser.xrActive { browser.select(down: false) }
         guard !rightButton else { return }
         pointerDown = false
-        endDrag()
+        endDrag(cancelled: cancelled)
         endResize()
+        if cancelled {
+            for panel in panels { panel.cancelPress() }
+            return
+        }
         if let head = lastHead {
             let direction = head.orientation.act(InputState.shared.pointerDirection)
             for panel in panels { panel.release(origin: head.position, direction: direction) }
@@ -1873,9 +1881,15 @@ if !open, passthroughForVideo {
         let now = CACurrentMediaTime()
         defer { lastStickTime = now }
         senseHasPointer = false
+        if gameActive {
+            if let hand = senseTrigger.hand { releaseSenseTrigger(hand, cancelled: true) }
+            if let hand = senseGripHand { releaseSenseGrip(hand, cancelled: true) }
+        }
         for hand in SenseControllers.Hand.allCases {
             let slot = hand == .right ? 0 : 1
             guard let state = sense.state(hand), state.settled else {
+                releaseSenseTrigger(hand, cancelled: true)
+                releaseSenseGrip(hand, cancelled: true)
                 senseSeeded.remove(hand)
                 senseButtons[hand] = nil
                 game?.realHands[slot] = nil
@@ -1886,7 +1900,12 @@ if !open, passthroughForVideo {
                 notify("\(hand == .left ? "Left" : "Right") controller connected · \(state.batteryPercent)%", symbol: "gamecontroller")
                 continue
             }
-            guard let predicted = sensePredicted(hand, state, now: now) else { game?.realHands[slot] = nil; continue }
+            guard let predicted = sensePredicted(hand, state, now: now) else {
+                if !state.buttons.contains(.trigger) { releaseSenseTrigger(hand) }
+                if !state.buttons.contains(.grip) { releaseSenseGrip(hand) }
+                game?.realHands[slot] = nil
+                continue
+            }
             let before = senseButtons[hand] ?? []
             let pressed = state.buttons.subtracting(before), released = before.subtracting(state.buttons)
             senseButtons[hand] = state.buttons
@@ -1928,13 +1947,20 @@ if !open, passthroughForVideo {
                 continue
             }
             game?.realHands[slot] = nil
-            // The hand that pulls a trigger or a grip is the hand that points.
-            if pressed.contains(.trigger) || pressed.contains(.grip) { senseHand = hand }
-            if sense.state(senseHand) == nil { senseHand = hand }
+            // Keep the pointing hand through a trigger gesture, including its release.
+            if let owner = senseTrigger.hand {
+                senseHand = owner
+            } else if pressed.contains(.trigger) || pressed.contains(.grip) || sense.state(senseHand) == nil {
+                senseHand = hand
+            }
             if !pressed.isEmpty || simd_length(state.angularVelocity) > 0.25 || simd_length(state.stick) > 0.3 {
                 if hand == senseHand { senseActivity = now }
             }
-            guard hand == senseHand, InputState.shared.sinceMouseMoved > now - senseActivity else { continue }
+            guard hand == senseHand,
+                  senseTrigger.hand == hand || InputState.shared.sinceMouseMoved > now - senseActivity else {
+                if released.contains(.grip) { releaseSenseGrip(hand) }
+                continue
+            }
             // Its aim, as the head sees it.
             senseHasPointer = true
             // What keeps a video's controls and the dock up is the hand's own doing: a button,
@@ -1967,11 +1993,16 @@ if !open, passthroughForVideo {
             InputState.shared.point(yaw: atan2(-local.x, -local.z), pitch: asin(max(-1, min(1, local.y))))
             // On a Mac window in use, the controller does what the mouse does through the tap:
             // the page sees it move, and each press gets its release.
-            mouseOwner.controllerMoved()
-            if pressed.contains(.trigger) { _ = clickedInView(rightButton: false, source: .sense) }
-            if released.contains(.trigger) { releasedInView(rightButton: false); mouseOwner.controllerRelease(rightButton: false) }
-            if pressed.contains(.grip) { _ = clickedInView(rightButton: true, source: .sense) }
-            if released.contains(.grip) { releasedInView(rightButton: true); mouseOwner.controllerRelease(rightButton: true) }
+            if !pointerDown { mouseOwner.controllerMoved() }
+            if pressed.contains(.trigger), senseTrigger.begin(hand) {
+                _ = clickedInView(rightButton: false, source: .sense)
+            }
+            if released.contains(.trigger) { releaseSenseTrigger(hand) }
+            if pressed.contains(.grip), senseGripHand == nil {
+                senseGripHand = hand
+                _ = clickedInView(rightButton: true, source: .sense)
+            }
+            if released.contains(.grip) { releaseSenseGrip(hand) }
             // The stick scrolls what the pointer is on: one of Halliday's lists, or a window's page.
             if floorStick == nil, abs(state.stick.y) > 0.15 || abs(state.stick.x) > 0.15 {
                 let onPanel = panels.contains { $0.isOnSurface(origin: head.position, direction: head.orientation.act(InputState.shared.pointerDirection)) }
@@ -1987,6 +2018,23 @@ if !open, passthroughForVideo {
                 }
             }
         }
+    }
+
+    private func releaseSenseTrigger(_ hand: SenseControllers.Hand, cancelled: Bool = false) {
+        guard senseTrigger.end(hand) else { return }
+        if let panel = sensePressedPanel, cancelled || !panels.contains(where: { $0 === panel }) {
+            panel.cancelPress()
+        }
+        sensePressedPanel = nil
+        releasedInView(rightButton: false, cancelled: cancelled)
+        mouseOwner.controllerRelease(rightButton: false, cancelled: cancelled)
+    }
+
+    private func releaseSenseGrip(_ hand: SenseControllers.Hand, cancelled: Bool = false) {
+        guard senseGripHand == hand else { return }
+        senseGripHand = nil
+        releasedInView(rightButton: true)
+        mouseOwner.controllerRelease(rightButton: true, cancelled: cancelled)
     }
 
     /// Halliday's own panels that take the pointer, nearest first.
@@ -2037,6 +2085,7 @@ if !open, passthroughForVideo {
     // While a window is in use the event tap owns the mouse; presses on Halliday's panels come from it.
 
     func panelPress() {
+        guard senseTrigger.allowsMouseRelease else { return }
         guard let head = lastHead else { return }
         let direction = head.orientation.act(InputState.shared.pointerDirection)
         guard let panel = panels.first(where: { $0.isOnSurface(origin: head.position, direction: direction) }) else { return }
@@ -2773,7 +2822,8 @@ if !open, passthroughForVideo {
     /// when the click changed which window is active) would leave a button held and swallow the
     /// next click: when the button is up and Halliday still thinks it is down, it is released here.
     private func recoverLostRelease() {
-        guard !mouseOwner.isOn, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard senseTrigger.allowsMouseRelease, !mouseOwner.isOn,
+              NSEvent.pressedMouseButtons & 1 == 0 else { return }
         guard pointerDown || drag != nil || panels.contains(where: { $0.pressed != nil }) else { return }
         if VRPanel.logsPresses { log("[ui] the mouse-up didn't arrive: released by Halliday") }
         releasedInView(rightButton: false)
@@ -3033,12 +3083,13 @@ if !open, passthroughForVideo {
         }
     }
 
-    private func endDrag() {
+    private func endDrag(cancelled: Bool = false) {
         guard let d = drag else { return }
         panelBars[d.window]?.grabbed = false
         drag = nil
         // A click on the handle without moving it: twice in a row sends the window back to the arc.
         if !dragMoved {
+            guard !cancelled else { return }
             let now = CACurrentMediaTime()
             if let last = lastHandleClick, last.window == d.window, now - last.time < 0.5 {
                 windowManager?.returnToArc(d.window)
@@ -3392,6 +3443,7 @@ if !open, passthroughForVideo {
     @discardableResult
     func clickedInView(rightButton: Bool, at spot: CGPoint? = nil,
                        source: ControllerPointerPolicy.ClickSource = .desktopMouse) -> Bool {
+        guard rightButton || source == .sense || senseTrigger.allowsMouseRelease else { return true }
         // A free mouse: the click captures it. In the desktop view the picture is undistorted, so the
         // spot that was clicked is a known direction: the pointer goes there and the click counts,
         // as the user expects. In the headset view the first click only captures.
@@ -3424,6 +3476,7 @@ if !open, passthroughForVideo {
                 if let number = browserBars.first(where: { $0.value === panel })?.key { currentBrowser = number }
                 if panel !== browserBar, panel !== keyboard { browserBar?.endEditing() }
                 if !rightButton {
+                    if source == .sense { sensePressedPanel = panel }
                     pointerDown = true
                     _ = panel.press(origin: head.position, direction: direction)
                 }
@@ -3446,7 +3499,7 @@ if !open, passthroughForVideo {
         guard controllerPointerPolicy.allowsNativeControllerEvents else { return false }
         guard let wm = windowManager, wm.checkInputPermission(), mouseOwner.start() else { return true }
         mouseOwnershipChanged(true)
-        mouseOwner.press(hit, rightButton: rightButton)
+        mouseOwner.press(hit, rightButton: rightButton, controller: source == .sense)
         windowManager?.inUse = hit.window.windowID
         return true
     }
