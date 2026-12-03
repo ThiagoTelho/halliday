@@ -775,6 +775,8 @@ private struct SpacePane: View {
             Text("Interface animations only; game frame rate is unchanged.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Open the keyboard when a text field is chosen", isOn: model.setting(\.keyboardAuto))
+            Toggle("Type with the Mac's keyboard in the headset", isOn: model.setting(\.macKeyboardInHeadset))
+                .help("Choose a text field in the headset (the address bar, a page, Notes, the search) and type on the Mac's own keyboard. Halliday becomes the active app while you do. Off, the Mac's keys stay with the app that has them.")
             Toggle("Remember the windows' layout for each set of apps", isOn: model.setting(\.rememberLayouts))
         }
         CompanionCard(title: "Place") {

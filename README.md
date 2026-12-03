@@ -70,7 +70,8 @@ builds the rest on top:
 Bring any app's windows into VR: up to eight, side by side in an arc or in layouts (Side by side,
 Focus, Grid), each with its menus, pop-ups and dialogs. Move them with the bar under each window,
 resize them from a corner, push them away or pull them closer. Click into one and the mouse and
-keyboard go to it, or point at it with a Sense controller. Windows go back exactly where they
+keyboard go to it, or point at it with a Sense controller. Choose a text field in the headset
+and type on the Mac's own keyboard (a switch in the companion turns that off). Windows go back exactly where they
 were when Halliday quits, even after a crash.
 
 > **Experimental.** This is the part of Halliday that works least well today. macOS has no way

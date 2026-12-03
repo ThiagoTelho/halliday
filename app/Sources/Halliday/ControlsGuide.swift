@@ -60,7 +60,7 @@ enum ControlsGuide {
                 Entry(input: "⌥ + mouse", does: "Move the right hand (⌥⇧ the left); the wheel its reach; H brings both back"),
               ]),
         Topic(id: "keyboard", name: "Keyboard", symbol: "keyboard",
-              note: "While Halliday has the keyboard. Control twice gives the mouse and keyboard back to the Mac.",
+              note: "While Halliday has the keyboard. In the headset, choosing a text field gives it the Mac's keyboard: type there. Control twice gives the mouse and keyboard back to the Mac.",
               entries: [
                 Entry(input: "A · M · B", does: "Apps · Mac windows · browser"),
                 Entry(input: "O · E · N", does: "Videos · files · notes"),

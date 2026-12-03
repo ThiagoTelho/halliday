@@ -333,13 +333,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// Physical HMD output never participates in the desktop focus chain.
     /// A running game includes its paused Halliday dashboard.
     private func activateSceneApplication() {
-        guard game?.isPresenting != true, !(window is HeadsetWindow) else { return }
+        // On the headset only when the Mac's keyboard is to type there (`macKeyboardInHeadset`).
+        guard game?.isPresenting != true, !(window is HeadsetWindow) || Settings.shared.macKeyboardInHeadset else { return }
         NSApp.activate()
     }
 
     private func raiseSceneWindowForDesktopInput() {
         guard game?.isPresenting != true, let window else { return }
-        if window is HeadsetWindow { window.orderFront(nil) }
+        if window is HeadsetWindow, !window.canBecomeKey { window.orderFront(nil) }
         else { window.makeKeyAndOrderFront(nil) }
     }
 
@@ -5107,9 +5108,11 @@ extension AppDelegate {
 }
 
 /// A physical headset is an output surface. Controller UI is dispatched locally;
-/// it must never become the Mac's key/main window or hide its desktop cursor.
+/// it never becomes the Mac's main window or hides its desktop cursor, and it takes the
+/// keyboard only when a text field of Halliday's was chosen and the Mac's keyboard is to type
+/// there (`Settings.macKeyboardInHeadset`; `AppDelegate.takeKeyboard`): never by itself.
 final class HeadsetWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { Settings.shared.macKeyboardInHeadset }
     override var canBecomeMain: Bool { false }
 }
 

@@ -510,8 +510,17 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   apps' windows, which can't be moved between Spaces): `toggleFillScreen` covers the screen instead.
 - `HeadsetView.swift`: CAMetalLayer view paced by `NSView.displayLink` on its own screen; on the
   headset by a CVDisplayLink for its display (the view's link ticked at 60 Hz there), in a
-  borderless `HeadsetWindow` that takes the keyboard, with the mouse captured while Halliday is
-  the active app (Control twice frees it, onto the main display). `Pacer` measures when frames are
+  borderless `HeadsetWindow`, with the mouse captured while Halliday is the active app and no
+  Sense controller is in use (Control twice frees it, onto the main display). The Mac's
+  keyboard on the headset (2026-12-03): since PR #18 that window could never be the key
+  window and Halliday was never made active for it, so nothing typed on the Mac reached a
+  text field chosen in the headset. With `Settings.macKeyboardInHeadset` (on by default; the
+  companion's "Type with the Mac's keyboard in the headset") `HeadsetWindow.canBecomeKey` is
+  true and `AppDelegate.takeKeyboard` (a field of Halliday's chosen: address bar, Notes, the
+  launcher's search) activates Halliday and makes the window key; a press on one of
+  Halliday's own browser windows already in front gives that window the keys
+  (`MouseOwner.takeKeys`: `press` raised a window only when another covered it). Never by
+  itself: only a chosen field takes the Mac's keys. Not tried on the headset yet. `Pacer` measures when frames are
   really shown (`addPresentedHandler`; the log's `600 frames shown` line) and the pose is predicted
   that far, plus `--lookahead MS` (0 by default since 2026-11-15: the 6 ms found by eye at the first
   session predicted past the frame's moment once the late latch was in; `[` and `]` change it
