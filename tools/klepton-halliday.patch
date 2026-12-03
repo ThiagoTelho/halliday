@@ -453,6 +453,80 @@ index 6fab529..8d5695f 100644
  const klj_binding *klj_ghosttown_binding(const char *cls, const char *name, const char *sig);
 +const klj_binding *klj_appsession_binding(const char *cls, const char *name, const char *sig);
  // The UnityPlayer if a lifecycle call has made it, NULL before — for a caller on
+diff --git a/source/runtime/jni/kl_jni_softinput.c b/source/runtime/jni/kl_jni_softinput.c
+index cc7a556..0262a25 100644
+--- a/source/runtime/jni/kl_jni_softinput.c
++++ b/source/runtime/jni/kl_jni_softinput.c
+@@ -854 +854,69 @@ const klj_binding klj_bind_softinput[] = {
+ };
++
++// ---- Halliday: the host's keyboard, over the runner's standard input --------
++//
++// The frontend contract above (kl_jni_soft_input_*) with Halliday as the
++// frontend, which is another process: with KL_SOFT_INPUT_STDIN set, a thread
++// says on stderr when a field opens and closes ("  [keyboard] open", with
++// " secure" for a password's; "  [keyboard] closed") and takes one command a
++// line from standard input:
++//   +TEXT  typed at the end      <  the last character taken off
++//   =TEXT  the whole text        !  done (commit)       x  cancelled
++// The text itself is never printed.
++#include <poll.h>
++
++static void klj_soft_host_apply(const char *line) {
++    char text[KLJ_SOFT_TEXT_MAX];
++    if (!kl_jni_soft_input_get(text, sizeof text, NULL)) return;
++    size_t len = strlen(text);
++    switch (line[0]) {
++    case '+':
++        strncat(text, line + 1, sizeof text - 1 - len);
++        kl_jni_soft_input_set(text);
++        break;
++    case '<':
++        // One character, not one byte: back over UTF-8's continuation bytes.
++        while (len > 0 && ((unsigned char)text[len - 1] & 0xC0) == 0x80) len--;
++        if (len > 0) len--;
++        text[len] = '\0';
++        kl_jni_soft_input_set(text);
++        break;
++    case '=': kl_jni_soft_input_set(line + 1); break;
++    case '!': kl_jni_soft_input_close(0); break;
++    case 'x': kl_jni_soft_input_close(1); break;
++    default: break;
++    }
++}
++
++static void *klj_soft_host_thread(void *arg) {
++    (void)arg;
++    char line[KLJ_SOFT_TEXT_MAX + 8];
++    size_t n = 0;
++    int was = 0, eof = 0;
++    for (;;) {
++        int secure = 0;
++        int now = kl_jni_soft_input_get(NULL, 0, &secure) ? 1 : 0;
++        if (now != was) {
++            if (now) fprintf(stderr, "  [keyboard] open%s\n", secure ? " secure" : "");
++            else     fprintf(stderr, "  [keyboard] closed\n");
++            was = now;
++        }
++        if (eof) { usleep(50000); continue; }
++        struct pollfd p = { .fd = 0, .events = POLLIN };
++        if (poll(&p, 1, 50) <= 0) continue;
++        char c;
++        ssize_t r = read(0, &c, 1);
++        if (r <= 0) { eof = 1; continue; }
++        if (c != '\n') { if (n < sizeof line - 1) line[n++] = c; continue; }
++        line[n] = '\0';
++        n = 0;
++        klj_soft_host_apply(line);
++    }
++    return NULL;
++}
++
++__attribute__((constructor)) static void klj_soft_host_start(void) {
++    if (!getenv("KL_SOFT_INPUT_STDIN")) return;
++    pthread_t t;
++    if (pthread_create(&t, NULL, klj_soft_host_thread, NULL) == 0) pthread_detach(t);
++}
 diff --git a/source/runtime/kl_jni.c b/source/runtime/kl_jni.c
 index cd4c9ce..4e6ca17 100644
 --- a/source/runtime/kl_jni.c

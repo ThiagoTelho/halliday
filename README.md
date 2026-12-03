@@ -183,6 +183,9 @@ Halliday's OpenXR runtime shows its frames and gives it the head and the hands.
   ANGLE, both on Metal, at the panel's full resolution.
 - **The Sense controllers are the app's hands**, placed by the headset's cameras, with their
   buttons, sticks and triggers as a Touch controller's.
+- **Type with the Mac's keyboard.** When an app opens the headset's keyboard for a text field
+  (a name, a code, a sign-in), type on the Mac's own keyboard, or paste with ⌘V. A keyboard an
+  app draws inside its own world is typed on with the controllers, as on a headset.
 - **Online, as on a headset.** An app can sign in to its own service and download its content;
   a switch per app keeps one offline.
 - **Passthrough** behind an app's scene when it asks for it, and the app's sound in the

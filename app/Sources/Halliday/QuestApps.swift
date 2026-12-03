@@ -113,6 +113,40 @@ final class QuestApps: @unchecked Sendable {
 
     private let lock = NSLock()
     private var running: (package: String, process: Process)?
+    /// The running app's open text field, and the way to its runner (`type`).
+    private var field: (secure: Bool, to: FileHandle)?
+    /// A text field of the running app opened or closed (main thread): open, a password's.
+    var onTextField: ((Bool, Bool) -> Void)?
+
+    /// Whether the running app waits for text.
+    var textFieldOpen: Bool { lock.lock(); defer { lock.unlock() }; return field != nil }
+
+    enum Typing { case text(String), deleteBackward, done, cancel }
+
+    /// What was typed, to the running app's open text field; false when it has none.
+    @discardableResult
+    func type(_ what: Typing) -> Bool {
+        lock.lock()
+        let to = field?.to
+        lock.unlock()
+        guard let to else { return false }
+        let line: String
+        switch what {
+        case .text(let text):
+            // One command a line: what can't be in one is left out.
+            let plain = text.filter { !$0.isNewline && $0.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7F } }
+            guard !plain.isEmpty else { return true }
+            line = "+" + plain
+        case .deleteBackward: line = "<"
+        case .done: line = "!"
+        case .cancel: line = "x"
+        }
+        // On a queue of its own: a runner that stopped reading must not hold the main thread.
+        typingQueue.async { try? to.write(contentsOf: Data((line + "\n").utf8)) }
+        return true
+    }
+
+    private let typingQueue = DispatchQueue(label: "halliday.quest-typing")
 
     /// The level the runner plays at, as text it reads again four times a second.
     static let volumeFile = folder.appendingPathComponent("volume")
@@ -739,6 +773,12 @@ final class QuestApps: @unchecked Sendable {
         // A crash's report reaches Halliday with the rest of what it prints, not a copy of its
         // own in /tmp (Klepton's default: readable by anyone on the Mac, and unfiltered).
         env["KL_CRASH_LOG"] = ""
+        // The Mac's keyboard types into an app's text field (the platform's own: Unity's
+        // TouchScreenKeyboard, Unreal's virtual keyboard, which stays open for it): the runner
+        // says when one opens and takes what is typed on its standard input (the patch's end
+        // of `kl_jni_softinput.c`). Typed text is in no log.
+        env["KL_SOFT_INPUT_STDIN"] = "1"
+        if app.engine == "Unreal" { env["KL_UE_KEYBOARD"] = "1" }
         let process = Process()
         process.executableURL = runtime.appendingPathComponent("klepton-runner")
         process.arguments = ["game/lib/arm64-v8a"]
@@ -751,13 +791,22 @@ final class QuestApps: @unchecked Sendable {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
+        let typing = Pipe()
+        process.standardInput = typing
         let output = RunOutput(pipe: pipe, file: LogPrivacy.logsOn ? logFile : nil)
+        output.onField = { [weak self] open, secure in
+            self?.lock.lock()
+            self?.field = open ? (secure: secure, to: typing.fileHandleForWriting) : nil
+            self?.lock.unlock()
+            let changed = self?.onTextField
+            DispatchQueue.main.async { changed?(open, secure) }
+        }
         process.terminationHandler = { [weak self] p in
             // What it printed last, before its end is told.
             output.finish()
             Self.learnGraphics(app, gles: output.sawGLES, vulkan: output.sawVulkan)
             self?.lock.lock()
-            if self?.running?.process === p { self?.running = nil }
+            if self?.running?.process === p { self?.running = nil; self?.field = nil }
             self?.failures[app.package] = output.lastFailure
             self?.lock.unlock()
             ended(p.terminationStatus)
@@ -832,6 +881,8 @@ final class RunOutput: @unchecked Sendable {
     private let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)
     private var gles = false, vulkan = false, failure: String?
+    /// A text field of the app opened or closed (the runner's `[keyboard]` lines): open, secure.
+    var onField: ((Bool, Bool) -> Void)?
 
     init(pipe: Pipe, file: URL?) {
         self.pipe = pipe
@@ -877,6 +928,8 @@ final class RunOutput: @unchecked Sendable {
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.contains("  [egl] context ") { lock.lock(); gles = true; lock.unlock() }
             if line.contains("  [vk] vkCreateInstance") { lock.lock(); vulkan = true; lock.unlock() }
+            if line.hasPrefix("  [keyboard] open") { onField?(true, line.hasSuffix(" secure")) }
+            if line == "  [keyboard] closed" { onField?(false, false) }
             for marker in ["failed: ", "FAIL: "] {
                 if let r = line.range(of: marker) {
                     let why = LogPrivacy.redact(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces))

@@ -55,6 +55,7 @@ enum ControlsGuide {
                 Entry(input: "Circle / Triangle", does: "The game's B / Y button (menu in SteamVR games)"),
                 Entry(input: "Options / Create", does: "The game's system button"),
                 Entry(input: "Esc", does: "Halliday's menu over the game, from the keyboard"),
+                Entry(input: "The Mac's keyboard", does: "Types into a Quest app's text field while one is open: Return when done, Esc to cancel, ⌘V to paste"),
                 Entry(input: "W A S D · Q E", does: "Walk, and down or up, from the keyboard"),
                 Entry(input: "⌥ + mouse", does: "Move the right hand (⌥⇧ the left); the wheel its reach; H brings both back"),
               ]),

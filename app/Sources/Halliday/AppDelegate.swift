@@ -2048,7 +2048,13 @@ if !open, passthroughForVideo {
     var isEditingAddress: Bool { browserBar?.isEditing == true }
 
     /// ⌘V while Halliday has the keyboard.
-    func pasteIntoAddressBar() { browserBar?.paste() }
+    func pasteIntoAddressBar() {
+        if QuestApps.shared.textFieldOpen, !gameAway, let text = NSPasteboard.general.string(forType: .string) {
+            QuestApps.shared.type(.text(text))
+            return
+        }
+        browserBar?.paste()
+    }
 
     // While a window is in use the event tap owns the mouse; presses on Halliday's panels come from it.
 
@@ -2187,6 +2193,7 @@ if !open, passthroughForVideo {
     /// Text from the virtual keyboard goes to the Halliday field being edited, else to the app of
     /// the window in use.
     private func keyboardTyped(_ text: String) {
+        if QuestApps.shared.type(.text(text)) { return }
         if let bar = browserBar, bar.isEditing {
             bar.insert(text)
         } else if launcherOpen, let launcher {
@@ -2201,6 +2208,15 @@ if !open, passthroughForVideo {
     }
 
     private func keyboardPressed(_ key: KeyboardPanel.Special) {
+        if QuestApps.shared.textFieldOpen {
+            switch key {
+            case .delete: QuestApps.shared.type(.deleteBackward)
+            case .enter: QuestApps.shared.type(.done)
+            case .escape: QuestApps.shared.type(.cancel)
+            case .left, .right, .tab: break
+            }
+            return
+        }
         if let bar = browserBar, bar.isEditing {
             switch key {
             case .delete: bar.deleteBackward()
@@ -4539,6 +4555,12 @@ if !open, passthroughForVideo {
 
     private func startQuestPlayer(_ app: QuestApp, session: URL? = nil, extras: URL? = nil, ended: (@MainActor (Int32) -> Void)? = nil) {
         do {
+            QuestApps.shared.onTextField = { [weak self] open, secure in
+                guard open else { return }
+                self?.notify(secure ? "Type the password on the Mac's keyboard: Return when done, Esc to cancel"
+                                    : "Type on the Mac's keyboard: Return when done, Esc to cancel",
+                             logged: "[quest] the app asks for text")
+            }
             try QuestApps.shared.launch(app, session: session, extras: extras) { status in
                 Task { @MainActor in
                     ended?(status)
@@ -4583,7 +4605,31 @@ if !open, passthroughForVideo {
 
     /// A key while a game presents: the emulated controllers' (Space, Tab, arrows; Shift: left hand).
     func gameKey(_ event: NSEvent, down: Bool) -> Bool {
-        game?.key(event.keyCode, down: down, shift: event.modifierFlags.contains(.shift)) == true
+        if questTyped(event, down: down) { return true }
+        return game?.key(event.keyCode, down: down, shift: event.modifierFlags.contains(.shift)) == true
+    }
+
+    /// The Mac's keyboard while a Quest app waits for text: every key is the field's (Return
+    /// ends it, Esc cancels it, ⌘V pastes), none the game's or Halliday's.
+    private func questTyped(_ event: NSEvent, down: Bool) -> Bool {
+        let apps = QuestApps.shared
+        guard apps.textFieldOpen, !gameAway else { return false }
+        guard down else { return true }
+        switch event.keyCode {
+        case 36, 76: apps.type(.done)
+        case 53: apps.type(.cancel)
+        case 51: apps.type(.deleteBackward)
+        default:
+            if event.modifierFlags.contains(.command) {
+                if event.charactersIgnoringModifiers == "v", let text = NSPasteboard.general.string(forType: .string) {
+                    apps.type(.text(text))
+                }
+            } else if let text = event.characters {
+                // Arrows and function keys arrive as private-use characters: not text.
+                apps.type(.text(String(text.unicodeScalars.filter { !(0xF700...0xF8FF).contains($0.value) }.map(Character.init))))
+            }
+        }
+        return true
     }
 
     private var lastTitleUpdate = CACurrentMediaTime()

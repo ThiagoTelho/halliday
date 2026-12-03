@@ -374,6 +374,17 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   glUniform1i` lines. Magenta: look for Unity refusing shaders; black or missing surfaces
   with "Invalid texture unit!" in `latest.log`: pins. An app's `settings.json` may still say
   `KL_GLES_VERSION`.
+  Text in a Quest app (2026-12-03): while an app's text field is open (the platform's own
+  keyboard: Unity's `TouchScreenKeyboard`, Unreal's virtual keyboard, held open by
+  `KL_UE_KEYBOARD`), the Mac's keyboard types into it, and Halliday's virtual keyboard does
+  too. The runner (the patch's end of `kl_jni_softinput.c`, `KL_SOFT_INPUT_STDIN`) prints
+  `[keyboard] open` (` secure` for a password's) and `[keyboard] closed`, which `RunOutput`
+  reads (`QuestApps.onTextField`, a notice), and takes a command a line on its standard input
+  (`QuestApps.type`: `+TEXT`, `<`, `!` done, `x` cancelled). `AppDelegate.questTyped` (first
+  in `gameKey`) gives every key to the field meanwhile: Return ends it, Esc cancels it, ⌘V
+  pastes. The text is in no log. A keyboard an app draws for itself in its own world is not
+  the platform's: it is typed on with the controllers, as on a headset (Klepton passes an app
+  no hardware keys). Not run on an app yet.
   **Nothing in Halliday or in the patch names an app, and nothing may:** an app is started
   through Klepton's general way in (`KL_UNTESTED`; a `NativeActivity`'s library from the
   manifest, `KL_NATIVE_ACTIVITY_LIB`), a fix found on one app is a general mechanism or a
