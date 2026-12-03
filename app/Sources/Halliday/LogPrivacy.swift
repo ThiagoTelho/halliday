@@ -50,6 +50,11 @@ enum LogPrivacy {
         guard on else { return line }
         var out = line
         for (word, alias) in list where out.contains(word) { out = out.replacingOccurrences(of: word, with: alias) }
+        // Unity prints its project's own company and product names as it starts, which need
+        // not be the names in the app's manifest: neither is kept.
+        for label in ["Unity: Company Name:", "Unity: Product Name:"] {
+            if let r = out.range(of: label) { out = String(out[..<r.upperBound]) + " (hidden)" }
+        }
         return out
     }
 
