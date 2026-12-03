@@ -610,7 +610,7 @@ final class QuestApps: @unchecked Sendable {
             env["KL_ANGLE_DIR"] = runtime.path
             // ANGLE gives OpenGL ES 3.0 and Klepton describes 3.2, as a Quest has: Unity
             // checks the level before it accepts a shader, and one it refuses is drawn in
-            // solid magenta, without a word (told 3.0, a character's skin; 2026-12-03). With
+            // solid magenta, without a word (told 3.0, whole surfaces of a model; 2026-12-03). With
             // 3.2 go the ES 3.1 storage limits (zero otherwise: Unity then refuses every
             // shader built for `#pragma target 4.5`, magenta again). Skinning stays on the
             // CPU (Klepton's `disable-gpu-skinning`, which every untested Unity app gets):

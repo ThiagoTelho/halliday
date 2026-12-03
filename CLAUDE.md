@@ -365,8 +365,8 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   ANGLE gives OpenGL ES 3.0 while Klepton describes 3.2, as a Quest has. A Unity app is told
   3.2 with the ES 3.1 storage limits (`KL_GL_ES31_LIMITS` in `QuestApps.launch`, since
   2026-12-03): Unity refuses, without a word, a shader that asks for more than the device
-  says it has, and draws it solid magenta (told 3.0, or 3.2 with those limits at zero, a
-  character's skin). Skinning stays on the CPU (Klepton's `disable-gpu-skinning` for every
+  says it has, and draws it solid magenta (told 3.0, or 3.2 with those limits at zero, whole
+  surfaces of a model). Skinning stays on the CPU (Klepton's `disable-gpu-skinning` for every
   untested Unity app: ANGLE compiles no compute shader, and nothing on bones was drawn).
   Told 3.2, Unity takes each sampler's pinned location for its texture unit; the patch keeps
   pins for names up to 96 letters (Klepton's 40 dropped the long ones unsaid: 82 000 "Invalid
