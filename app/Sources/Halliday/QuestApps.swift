@@ -608,12 +608,14 @@ final class QuestApps: @unchecked Sendable {
             env["KL_GLFB_MTL"] = "1"
             env["KL_VRR"] = "0"
             env["KL_ANGLE_DIR"] = runtime.path
-            // ANGLE gives OpenGL ES 3.0, but Klepton describes 3.2, and Unity takes 3.2 to mean
-            // compute shaders: it then skins on the GPU with shaders ANGLE can't compile, and
-            // nothing on bones is drawn (bodies, hands; their rigid props float alone). Told
-            // 3.0, Unity skins as it can here (measured 2026-11-30: arms back, no compute
-            // shader made, the same frame rate). Unreal on OpenGL ES needs 3.1: left as it is.
-            if app.engine == "Unity" { env["KL_GLES_VERSION"] = "3.0" }
+            // ANGLE gives OpenGL ES 3.0 and Klepton describes 3.2, as a Quest has: Unity
+            // checks the level before it accepts a shader, and one it refuses is drawn in
+            // solid magenta, without a word (told 3.0, a character's skin; 2026-12-03). With
+            // 3.2 go the ES 3.1 storage limits (zero otherwise: Unity then refuses every
+            // shader built for `#pragma target 4.5`, magenta again). Skinning stays on the
+            // CPU (Klepton's `disable-gpu-skinning`, which every untested Unity app gets):
+            // ANGLE compiles no compute shader, and nothing on bones was drawn.
+            if app.engine == "Unity" { env["KL_GL_ES31_LIMITS"] = "1" }
         } else {
             env["KL_GLFB"] = "0"
         }
