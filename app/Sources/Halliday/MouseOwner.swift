@@ -52,7 +52,8 @@ final class MouseOwner: @unchecked Sendable {
     private var on = false
     private var controllerEventsAllowed = true
     private var eventSequence = NativeMouseEventSequence()
-    private var postedButtonPoints: [NativeMouseEventSequence.Button: CGPoint] = [:]
+    private var postedButtonEvents: [NativeMouseEventSequence.Button: CGEvent] = [:]
+    private let eventQueue = DispatchQueue(label: "halliday.mouse-post", qos: .userInteractive)
     /// The window a left button press went to; drags and the release stay with it.
     private var pressedWindow: CGWindowID?
     /// Same for the right button (context menus).
@@ -121,19 +122,24 @@ final class MouseOwner: @unchecked Sendable {
         pressedRightWindow = nil
         pendingDown = false
         panelPressed = false
+        controllerPresses.removeAll()
+        pendingControllerUps.removeAll()
+        controllerPoint = nil
         let releases = eventSequence.end().compactMap { button in
-            postedButtonPoints[button].map { (button, $0) }
+            postedButtonEvents[button].map { (button, $0) }
         }
-        postedButtonPoints.removeAll()
+        postedButtonEvents.removeAll()
         let tap = self.tap
         lock.unlock()
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         // Cancel queued downs first; balance only events already delivered.
         // These finite releases are cleanup, never controller input to a game.
-        for (button, point) in releases {
+        for (button, last) in releases {
             let right = button == .right
             let up = CGEvent(mouseEventSource: nil, mouseType: right ? .rightMouseUp : .leftMouseUp,
-                             mouseCursorPosition: point, mouseButton: right ? .right : .left)
+                             mouseCursorPosition: last.location, mouseButton: right ? .right : .left)
+            up?.setIntegerValueField(.mouseEventNumber, value: last.getIntegerValueField(.mouseEventNumber))
+            up?.setIntegerValueField(.mouseEventClickState, value: last.getIntegerValueField(.mouseEventClickState))
             up?.setIntegerValueField(.eventSourceUserData, value: Self.ownEventMarker)
             up?.post(tap: .cgSessionEventTap)
         }
@@ -166,14 +172,9 @@ final class MouseOwner: @unchecked Sendable {
         }
     }
 
-    /// Starts an interaction with a press that arrived outside the tap (the click on the preview
-    /// that began it). The physical release then comes through the tap.
-    func press(_ hit: PointerHit, rightButton: Bool = false) {
-        lock.lock()
-        guard on && controllerEventsAllowed else { lock.unlock(); return }
-        if rightButton { pressedRightWindow = hit.window.windowID } else { pressedWindow = hit.window.windowID }
-        pendingDown = true
-        lock.unlock()
+    /// Starts a press from the preview or a controller. Physical releases go through the tap.
+    func press(_ hit: PointerHit, rightButton: Bool, controller: Bool) {
+        guard mayPostControllerEvents else { return }
         let frontmost = isFrontmost(hit)
         if !frontmost { raise(hit.window) }
         else if hit.window.pid == ProcessInfo.processInfo.processIdentifier { takeKeys(hit.window) }
@@ -181,10 +182,25 @@ final class MouseOwner: @unchecked Sendable {
         // to let clicks through, and the window server applies that asynchronously.
         let delay = frontmost ? 0.05 : 0.15
         log("[mouse] press → window \(hit.window.windowID) at \(Int(hit.screenPoint.x)),\(Int(hit.screenPoint.y))\(frontmost ? "" : " (raised first)")")
-        let down = CGEvent(mouseEventSource: nil, mouseType: rightButton ? .rightMouseDown : .leftMouseDown,
-                           mouseCursorPosition: hit.screenPoint, mouseButton: rightButton ? .right : .left)
-        down?.setIntegerValueField(.mouseEventClickState, value: 1)
-        repost(down, after: delay)
+        let type: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
+        lock.lock(); defer { lock.unlock() }
+        guard on && controllerEventsAllowed else { return }
+        if controller {
+            let button: NativeMouseEventSequence.Button = rightButton ? .right : .left
+            guard controllerPresses[button] == nil else { return }
+            controllerEventNumber = controllerEventNumber == Int64(Int32.max) ? 1 : controllerEventNumber + 1
+            let gesture = ControllerMouseGesture(number: controllerEventNumber, point: hit.screenPoint)
+            guard let down = gesture.event(type) else { return }
+            controllerPresses[button] = gesture
+            enqueue(down, after: delay, controller: true)
+        } else {
+            if rightButton { pressedRightWindow = hit.window.windowID } else { pressedWindow = hit.window.windowID }
+            pendingDown = true
+            let down = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: hit.screenPoint,
+                               mouseButton: rightButton ? .right : .left)
+            down?.setIntegerValueField(.mouseEventClickState, value: 1)
+            enqueue(down, after: delay)
+        }
     }
 
     // --- A controller instead of the mouse ---
@@ -193,37 +209,50 @@ final class MouseOwner: @unchecked Sendable {
     // as Halliday's own so the tap lets it through as it is. Called on the main thread.
 
     private var controllerPoint: CGPoint?
+    private var controllerEventNumber: Int64 = 0
+    private var controllerPresses: [NativeMouseEventSequence.Button: ControllerMouseGesture] = [:]
+    private var pendingControllerUps: [Int64: CGEvent] = [:]
 
     /// The trigger (or the grip, for the right button) was let go: the release of the press
     /// `press` posted, where the pointer is now.
-    func controllerRelease(rightButton: Bool) {
-        guard mayPostControllerEvents else { return }
-        lock.lock()
-        let pressed = rightButton ? pressedRightWindow : pressedWindow
-        let pending = pendingDown
-        if rightButton { pressedRightWindow = nil } else { pressedWindow = nil }
-        lock.unlock()
-        guard let id = pressed else { return }
-        let input = InputState.shared
-        let at = input.hit()?.screenPoint ?? controllerPoint ?? point(onWindow: id, input: input)
-        let up = CGEvent(mouseEventSource: nil, mouseType: rightButton ? .rightMouseUp : .leftMouseUp,
-                         mouseCursorPosition: at, mouseButton: rightButton ? .right : .left)
-        up?.setIntegerValueField(.mouseEventClickState, value: 1)
-        // (After the press, which is held back a moment while its window comes to the front.)
-        repost(up, after: pending ? 0.25 : 0.02)
+    func controllerRelease(rightButton: Bool, cancelled: Bool = false) {
+        let hit = cancelled ? nil : InputState.shared.hit()
+        lock.lock(); defer { lock.unlock() }
+        let button: NativeMouseEventSequence.Button = rightButton ? .right : .left
+        guard let gesture = controllerPresses.removeValue(forKey: button) else { return }
+        let type: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
+        if hasPostedDown(gesture, button: button) {
+            enqueue(gesture.event(type, at: hit?.screenPoint), controller: true)
+        } else if !cancelled {
+            // A quick click pairs with its delayed down at the same point.
+            pendingControllerUps[gesture.number] = gesture.event(type)
+        }
     }
 
     /// The controller's pointer, once a frame while a window is in use: the page under it sees
     /// the mouse move (its hover, its cursor), or a drag while the trigger is held.
     func controllerMoved() {
         guard mayPostControllerEvents, let hit = InputState.shared.hit() else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard on && controllerEventsAllowed else { return }
+        if var gesture = controllerPresses[.left] {
+            guard hasPostedDown(gesture, button: .left), let drag = gesture.drag(to: hit.screenPoint) else { return }
+            controllerPresses[.left] = gesture
+            controllerPoint = gesture.point
+            enqueue(drag, controller: true)
+            return
+        }
+        guard pressedWindow == nil, !pendingDown,
+              !pendingControllerUps.values.contains(where: { $0.type == .leftMouseUp }) else { return }
         if let last = controllerPoint, abs(last.x - hit.screenPoint.x) < 0.5, abs(last.y - hit.screenPoint.y) < 0.5 { return }
         controllerPoint = hit.screenPoint
-        lock.lock(); let held = pressedWindow != nil, pending = pendingDown; lock.unlock()
-        guard !pending else { return }
-        let move = CGEvent(mouseEventSource: nil, mouseType: held ? .leftMouseDragged : .mouseMoved,
+        let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                            mouseCursorPosition: hit.screenPoint, mouseButton: .left)
-        repost(move, after: 0)
+        enqueue(move, controller: true)
+    }
+
+    private func hasPostedDown(_ gesture: ControllerMouseGesture, button: NativeMouseEventSequence.Button) -> Bool {
+        postedButtonEvents[button]?.getIntegerValueField(.mouseEventNumber) == gesture.number
     }
 
     /// The stick over a window: its page scrolls (points, up and right positive).
@@ -292,11 +321,17 @@ final class MouseOwner: @unchecked Sendable {
     }
 
     private func repost(_ event: CGEvent?, after delay: Double) {
+        lock.lock(); defer { lock.unlock() }
+        enqueue(event, after: delay)
+    }
+
+    /// Called with the lock held. The tap never waits on this queue.
+    private func enqueue(_ event: CGEvent?, after delay: Double = 0, controller: Bool = false) {
         guard let event else { return }
-        lock.lock(); let generation = eventSequence.generation; lock.unlock()
+        let generation = eventSequence.generation
         event.setIntegerValueField(.eventSourceUserData, value: Self.ownEventMarker)
         let box = EventBox(event)
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + delay) { [weak self] in
+        let post: @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             self.lock.lock()
             guard self.controllerEventsAllowed, self.eventSequence.accepts(generation) else { self.lock.unlock(); return }
@@ -309,17 +344,33 @@ final class MouseOwner: @unchecked Sendable {
             case .rightMouseUp: button = .right; isDown = false
             default: button = nil; isDown = false
             }
+            let number = box.event.getIntegerValueField(.mouseEventNumber)
+            if controller, isDown, let button, self.controllerPresses[button]?.number != number,
+               self.pendingControllerUps[number] == nil {
+                self.lock.unlock()
+                return
+            }
             if let button {
                 self.eventSequence.posted(button, isDown: isDown)
                 if isDown {
-                    self.postedButtonPoints[button] = box.event.location
-                    self.pendingDown = false
+                    self.postedButtonEvents[button] = box.event
+                    if !controller { self.pendingDown = false }
                 }
-                else { self.postedButtonPoints.removeValue(forKey: button) }
+                else { self.postedButtonEvents.removeValue(forKey: button) }
+            } else if controller, box.event.type == .leftMouseDragged {
+                self.postedButtonEvents[.left] = box.event
             }
             box.event.post(tap: .cgSessionEventTap)
+            if controller, isDown, let button, let up = self.pendingControllerUps.removeValue(forKey: number) {
+                up.setIntegerValueField(.eventSourceUserData, value: Self.ownEventMarker)
+                up.post(tap: .cgSessionEventTap)
+                self.eventSequence.posted(button, isDown: false)
+                self.postedButtonEvents.removeValue(forKey: button)
+            }
             self.lock.unlock()
         }
+        if delay > 0 { eventQueue.asyncAfter(deadline: .now() + delay, execute: post) }
+        else { eventQueue.async(execute: post) }
     }
 
     /// Returns the event to pass on (possibly modified), or nil to swallow it. Runs on the tap
@@ -337,8 +388,8 @@ final class MouseOwner: @unchecked Sendable {
             if isOn, let tap, !CGEvent.tapIsEnabled(tap: tap) { leave(reason: "macOS disabled the event tap") }
             return event
         }
-        guard isOn else { return event }
         if event.getIntegerValueField(.eventSourceUserData) == Self.ownEventMarker { return event }
+        guard isOn else { return event }
         let input = InputState.shared
 
         switch type {

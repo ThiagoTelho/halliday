@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// Controller rays and desktop input have independent ownership. A real VR
 /// menu can be operated without activating its Mac app or capturing the mouse.
 struct ControllerPointerPolicy {
@@ -33,6 +35,56 @@ struct ControllerPointerPolicy {
     static func shouldParkCursor(locked: Bool, macWindowInteraction: Bool, inUnavailableDisplay: Bool,
                                  gamePresenting: Bool = false) -> Bool {
         !gamePresenting && !locked && !macWindowInteraction && inUnavailableDisplay
+    }
+}
+
+/// The hand that started a left-button gesture owns it through release.
+struct SenseTriggerCapture<Hand: Equatable> {
+    private(set) var hand: Hand?
+
+    var allowsMouseRelease: Bool { hand == nil }
+
+    mutating func begin(_ hand: Hand) -> Bool {
+        guard self.hand == nil else { return false }
+        self.hand = hand
+        return true
+    }
+
+    mutating func end(_ hand: Hand) -> Bool {
+        guard self.hand == hand else { return false }
+        self.hand = nil
+        return true
+    }
+}
+
+/// The matching Quartz events of one synthetic press, with movement measured
+/// in desktop points from the last event in this gesture.
+struct ControllerMouseGesture {
+    let number: Int64
+    private(set) var point: CGPoint
+
+    init(number: Int64, point: CGPoint) {
+        self.number = number
+        self.point = point
+    }
+
+    func event(_ type: CGEventType, at location: CGPoint? = nil) -> CGEvent? {
+        let button: CGMouseButton = type == .rightMouseDown || type == .rightMouseUp ? .right : .left
+        let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                            mouseCursorPosition: location ?? point, mouseButton: button)
+        event?.setIntegerValueField(.mouseEventNumber, value: number)
+        event?.setIntegerValueField(.mouseEventClickState, value: 1)
+        return event
+    }
+
+    mutating func drag(to location: CGPoint) -> CGEvent? {
+        let dx = Int64((location.x - point.x).rounded())
+        let dy = Int64((location.y - point.y).rounded())
+        guard dx != 0 || dy != 0, let event = event(.leftMouseDragged, at: location) else { return nil }
+        event.setIntegerValueField(.mouseEventDeltaX, value: dx)
+        event.setIntegerValueField(.mouseEventDeltaY, value: dy)
+        point = location
+        return event
     }
 }
 
