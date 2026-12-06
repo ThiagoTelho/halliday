@@ -379,8 +379,9 @@ Windows games, which a build from source adds with their own `make` targets.
 
 ### Building
 
-You need Rust (stable) and the Xcode Command Line Tools. No Xcode project and no Homebrew
-packages are needed: libusb is built from source by the core.
+You need Rust (stable), the Xcode Command Line Tools and the Vulkan headers
+(`brew install vulkan-headers`: declarations only, for the OpenXR runtime). No Xcode project is
+needed, and libusb is built from source by the core.
 
 ```sh
 git clone https://github.com/ThiagoTelho/halliday.git

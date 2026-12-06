@@ -28,6 +28,10 @@ jobs:
       - name: Rust (the version in rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
 
+      # Declarations only, for the OpenXR runtime's Vulkan frontend (core/halliday-openxr/build.rs).
+      - name: Vulkan headers
+        run: brew install vulkan-headers
+
       - uses: actions/cache@v4
         with:
           path: |
