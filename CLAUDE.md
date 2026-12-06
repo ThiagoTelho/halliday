@@ -374,6 +374,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   glUniform1i` lines. Magenta: look for Unity refusing shaders; black or missing surfaces
   with "Invalid texture unit!" in `latest.log`: pins. An app's `settings.json` may still say
   `KL_GLES_VERSION`.
+  ANGLE on Metal has no `glCopyImageSubData` (core in 3.2): the patch makes a copy between
+  uncompressed textures through a read framebuffer for every app (2D, cube map faces, 2D
+  array, 3D; Klepton's emulation was for listed titles and plain 2D only, and a copy passed
+  through just failed, an overlay layer's picture left blank; 2026-12-06). Compressed sources
+  still need Klepton's CPU shadow (`KL_GLFB_COPYIMAGE_EMU=1` in an app's `settings.json`).
   Text in a Quest app (2026-12-03): while an app's text field is open (the platform's own
   keyboard: Unity's `TouchScreenKeyboard`, Unreal's virtual keyboard, held open by
   `KL_UE_KEYBOARD`), the Mac's keyboard types into it, and Halliday's virtual keyboard does

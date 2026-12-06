@@ -8,7 +8,7 @@ index ade69cd..5a3f5ed 100644
 +           runtime/jni/kl_jni_vertigo.c runtime/jni/kl_jni_ghosttown.c runtime/jni/kl_jni_appsession.c
  
 diff --git a/source/runtime/gfx/kl_glfb.c b/source/runtime/gfx/kl_glfb.c
-index 5f8d333..651f618 100644
+index 5f8d333..765d4a0 100644
 --- a/source/runtime/gfx/kl_glfb.c
 +++ b/source/runtime/gfx/kl_glfb.c
 @@ -1014,3 +1014,3 @@ static unsigned g_fb_nshaders;
@@ -33,7 +33,126 @@ index 5f8d333..651f618 100644
 -                    char el[48];
 +                    char el[104];
                      snprintf(el, sizeof el, "%s[%d]", name, e);
-@@ -11616,4 +11621,24 @@ static void klfb_Uniform1i(int32_t loc, int32_t v) {
+@@ -9348,2 +9353,7 @@ static void (*g_real_CopyImageSubData)(uint32_t, uint32_t, int32_t, int32_t, int
+ // same fixup as the compressed-upload thunks) and narrowed.
++// A texture target as the copy's emulation knows it: 1 2D, 2 cube map, 3 2D
++// array, 4 3D; 0 any other.
++static int klfb_cimg_kind(uint32_t t) {
++    return t == 0x0DE1 ? 1 : t == 0x8513 ? 2 : t == 0x8C1A ? 3 : t == 0x806F ? 4 : 0;
++}
+ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slevel,
+@@ -9368,6 +9378,5 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+     static unsigned long copies, compressed, viafbo, passed;
+-    // Not emulating: the call goes on to ANGLE, with its stack arguments now
+-    // read the way the guest pushed them — which is what this thunk is handed
+-    // out for even then.
+-    if (!klfb_cimg_on()) {
++    // ANGLE has the call: it goes on, with its stack arguments now read the way
++    // the guest pushed them — which is what this thunk is handed out for.
++    if (g_angle_copy_image) {
+         if (g_real_CopyImageSubData)
+@@ -9377,6 +9386,14 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+     }
+-    if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || w <= 0 || h <= 0) return;   // GL_INVALID_VALUE on a real driver
+-    if (stgt != 0x0DE1 || dtgt != 0x0DE1 || sz || dz || d != 1 ||
+-        slevel < 0 || dlevel < 0 || slevel >= KLFB_CIMG_LEVELS ||
+-        dlevel >= KLFB_CIMG_LEVELS) {
++    if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sz < 0 || dz < 0 ||
++        w <= 0 || h <= 0 || d <= 0) return;   // GL_INVALID_VALUE on a real driver
++    // Without the call (ANGLE on Metal), a copy between uncompressed textures
++    // is made through a read framebuffer whatever the guest: it costs no
++    // memory, and passed through it only failed, the destination left blank
++    // (an engine filling a cube map's faces from 2D pictures: every surface
++    // lit by it came out white). 2D, cube map (z is the face), 2D array and 3D.
++    // Compressed sources need the shadow, which klfb_cimg_on() decides.
++    int sk = klfb_cimg_kind(stgt), dk = klfb_cimg_kind(dtgt);
++    if (!sk || !dk || slevel < 0 || dlevel < 0 ||
++        (sk == 2 && sz + d > 6) || (dk == 2 && dz + d > 6) ||
++        (sk == 1 && (sz || d != 1)) || (dk == 1 && (dz || d != 1))) {
+         if (!passed++)
+@@ -9390,9 +9407,15 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+     copies++;
+-    uint32_t prev = klfb_bound_tex2d();
+     static void (*bind)(uint32_t, uint32_t);
+     if (!bind) bind = asym("glBindTexture");
++    // What the destination's target has bound now, to put back after.
++    static const uint32_t binding[] = {0, 0x8069, 0x8514, 0x8C1D, 0x806A};
++    int32_t prev = 0;
++    if (a_glGetIntegerv) a_glGetIntegerv(binding[dk], &prev);
+ 
+-    // Compressed: from the shadow.
++    // Compressed: from the shadow (a 2D source's; into a 2D texture or one
++    // face of a cube map).
+     uint8_t *buf = NULL;
+     uint32_t fmt = 0;
++    if (klfb_cimg_on() && sk == 1 && dk <= 2 && d == 1 &&
++        slevel < KLFB_CIMG_LEVELS && dlevel < KLFB_CIMG_LEVELS) {
+     pthread_mutex_lock(&g_cimg_lock);
+@@ -9413,3 +9436,3 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+                            (size_t)rw * bpb);
+-            if (buf) {
++            if (buf && dk == 1) {
+                 klfb_cimg **ds = klfb_cimg_slot(dst, 0);
+@@ -9421,2 +9444,3 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+     pthread_mutex_unlock(&g_cimg_lock);
++    }
+     if (buf) {
+@@ -9430,3 +9454,3 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+         if (pbo && bindbuf) bindbuf(0x88EC, 0);
+-        if (bind) bind(0x0DE1, dst);
++        if (bind) bind(dtgt, dst);
+         if (g_real_CompressedTexSubImage2D) {
+@@ -9434,6 +9458,7 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+             void *padded = klfb_sim_pad_compressed(fmt, w, h, bytes, &src);
+-            g_real_CompressedTexSubImage2D(0x0DE1, dlevel, dx, dy, w, h, fmt, bytes, src);
++            g_real_CompressedTexSubImage2D(dk == 2 ? 0x8515u + (uint32_t)dz : 0x0DE1u,
++                                           dlevel, dx, dy, w, h, fmt, bytes, src);
+             free(padded);
+         }
+-        if (bind) bind(0x0DE1, prev);
++        if (bind) bind(dtgt, (uint32_t)prev);
+         if (pbo && bindbuf) bindbuf(0x88EC, (uint32_t)pbo);
+@@ -9443,3 +9468,3 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+         // Uncompressed (or a compressed source never seen uploading): read
+-        // framebuffer + glCopyTexSubImage2D. A compressed source with no shadow
++        // framebuffer + glCopyTexSubImage. A compressed source with no shadow
+         // fails here exactly as before, and is counted.
+@@ -9449,4 +9474,7 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+         static void (*fbtex)(uint32_t, uint32_t, uint32_t, uint32_t, int32_t);
++        static void (*fblayer)(uint32_t, uint32_t, uint32_t, int32_t, int32_t);
+         static void (*copysub)(uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t,
+                                int32_t, int32_t);
++        static void (*copysub3)(uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t,
++                                int32_t, int32_t, int32_t);
+         if (!genfb) {
+@@ -9454,5 +9482,7 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+             bindfb = asym("glBindFramebuffer"); fbtex = asym("glFramebufferTexture2D");
+-            copysub = asym("glCopyTexSubImage2D");
++            fblayer = asym("glFramebufferTextureLayer");
++            copysub = asym("glCopyTexSubImage2D"); copysub3 = asym("glCopyTexSubImage3D");
+         }
+-        if (genfb && delfb && bindfb && fbtex && copysub && bind) {
++        if (genfb && delfb && bindfb && fbtex && copysub && bind &&
++            ((sk < 3 && dk < 3) || (fblayer && copysub3))) {
+             int32_t rfb = 0;
+@@ -9462,6 +9492,12 @@ static void klfb_CopyImageSubData_impl(uint32_t src, uint32_t stgt, int32_t slev
+             bindfb(0x8CA8 /* READ_FRAMEBUFFER */, fb);
+-            fbtex(0x8CA8, 0x8CE0 /* COLOR_ATTACHMENT0 */, 0x0DE1, src, slevel);
+-            bind(0x0DE1, dst);
+-            copysub(0x0DE1, dlevel, dx, dy, sx, sy, w, h);
+-            bind(0x0DE1, prev);
++            bind(dtgt, dst);
++            for (int32_t i = 0; i < d; i++) {
++                if (sk == 1) fbtex(0x8CA8, 0x8CE0 /* COLOR_ATTACHMENT0 */, 0x0DE1, src, slevel);
++                else if (sk == 2) fbtex(0x8CA8, 0x8CE0, 0x8515u + (uint32_t)(sz + i), src, slevel);
++                else fblayer(0x8CA8, 0x8CE0, src, slevel, sz + i);
++                if (dk == 1) copysub(0x0DE1, dlevel, dx, dy, sx, sy, w, h);
++                else if (dk == 2) copysub(0x8515u + (uint32_t)(dz + i), dlevel, dx, dy, sx, sy, w, h);
++                else copysub3(dtgt, dlevel, dx, dy, dz + i, sx, sy, w, h);
++            }
++            bind(dtgt, (uint32_t)prev);
+             bindfb(0x8CA8, (uint32_t)rfb);
+@@ -11616,4 +11652,24 @@ static void klfb_Uniform1i(int32_t loc, int32_t v) {
              if (a_glGetIntegerv) a_glGetIntegerv(0x8B8D, &prog);
 +            // Halliday: which uniform that is, by name.
 +            char uname[128] = "?";
@@ -59,6 +178,11 @@ index 5f8d333..651f618 100644
 -                            "(program=%d)\n", loc, v, e, prog);
 +                            "(program=%d, uniform %s)\n", loc, v, e, prog, uname);
          }
+@@ -12397,3 +12453,3 @@ void *kl_glfb_sym(const char *name) {
+         }
+-        if (klfb_cimg_on() || g_real_CopyImageSubData)
++        if (!g_angle_copy_image || g_real_CopyImageSubData)
+             return glfb_wrap_traced(name, (void *)klfb_CopyImageSubData);
 diff --git a/source/runtime/gfx/kl_moltenvr.mm b/source/runtime/gfx/kl_moltenvr.mm
 index e0bf142..71577ab 100644
 --- a/source/runtime/gfx/kl_moltenvr.mm
