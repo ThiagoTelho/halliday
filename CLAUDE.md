@@ -50,7 +50,11 @@ tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (g
 cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
 ```
 
-There is no hosted CI: run `make lint test smoke` before committing.
+CI (`.github/workflows/ci.yml`, GitHub Actions, on every pull request and push to main): `make
+lint`, `make test`, `make` and `make smoke` on a macOS runner, and `tools/klepton-halliday.patch`
+applied to the commit of Klepton's fork it is made against (`KLEPTON_REV` in the workflow: change
+it with the patch). It needs no secret and its token only reads. Rust is the version in
+`rust-toolchain.toml`, here and there. Still run `make lint test smoke` before committing.
 
 `halliday-probe` claims the headset exclusively: close GAV or Halliday first. Recordings (`.hrec`) go
 in `recordings/` (git-ignored); the format is documented in `core/halliday-core/src/recording.rs`.

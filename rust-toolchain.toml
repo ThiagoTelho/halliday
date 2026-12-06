@@ -1,0 +1,7 @@
+# The Rust the project is built and linted with, here and in CI (.github/workflows/ci.yml):
+# a newer clippy brings new lints, which would fail a change that has nothing to do with them.
+# Raise it on purpose, with whatever the new lints ask for in the same change.
+[toolchain]
+channel = "1.98.0"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc"]

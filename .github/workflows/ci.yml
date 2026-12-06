@@ -1,0 +1,74 @@
+# What every pull request, and every push to main, must pass: the same checks as
+# `make lint test smoke` on a developer's Mac, on GitHub's own (free for a public repository).
+# Nothing here needs a headset, a signing identity or a secret, and the token only reads.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, tests, build
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+            core/halliday-vrclient/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'core/Cargo.lock', 'core/halliday-vrclient/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # The privacy check (no network code outside the reviewed list), rustfmt, clippy.
+      - name: Lint
+        run: make lint
+
+      - name: Tests
+        run: make test
+
+      # The Rust core and the Swift app, as `make` builds them.
+      - name: Build the app
+        run: make
+
+      # Headless: the probe, and a frame drawn offscreen.
+      - name: Smoke
+        run: make smoke
+
+  klepton-patch:
+    name: Klepton patch applies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # The commit of Klepton's fork that tools/klepton-halliday.patch is made against.
+      # Change it in the same change as the patch.
+      KLEPTON_REPO: https://github.com/armax9/Klepton-MoltenVR.git
+      KLEPTON_REV: b76634ca513c0240d1eb9a60f5d3d8e4c7c2dd22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to the pinned commit
+        run: |
+          git init -q klepton && cd klepton
+          git fetch -q --depth 1 "$KLEPTON_REPO" "$KLEPTON_REV"
+          git checkout -q FETCH_HEAD
+          git apply --check --verbose ../tools/klepton-halliday.patch
