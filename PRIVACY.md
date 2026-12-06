@@ -38,16 +38,18 @@ Everything Halliday keeps is a plain file in your user folder. Nothing is synced
 | Where moved Mac windows came from (so they go back after a crash) | `~/Library/Application Support/Halliday/moved-windows.json` |
 | Halliday's OpenVR runtime for Windows VR games (`vrclient_x64.dll`), and while Halliday runs the memory it shares with a game (the head and controller poses it sends, the frames, overlay pictures and loading skybox the game sends back; removed when Halliday quits) | `~/Library/Application Support/Halliday/OpenVR/` |
 | What the runtime logs inside a game (the interfaces and settings the game asks for) | `~/Library/Application Support/Halliday/OpenVR/vrclient.log` |
-| Quest apps you install from your own APK files: the file, its unpacked contents, what the app itself saves and downloads, any settings of its own (`settings.json`), what its catalogue handed its player at the last launch (the scene's description, with the id of the account signed in there), and what it printed the last time it ran | `~/Library/Application Support/Halliday/Quest/<package>/` |
+| The next pseudonym for a Quest app | `~/Library/Application Support/Halliday/Quest/next-alias` |
+| Quest apps you install from your own APK files: the file, its unpacked contents, a copy of its data files (`.obb`) when it has them, what the app itself saves and downloads, any settings of its own (`settings.json`), what its catalogue handed its player at the last launch (the scene's description, with the id of the account signed in there), and what it printed the last time it ran (`latest.log`: none while logs are off, never what you type into an app's text field, its name and package replaced by its pseudonym while app names are hidden; a crash's report is in it, and no longer in a copy of its own in `/tmp`) | `~/Library/Application Support/Halliday/Quest/<package>/` |
 | Extensions you install, and which of them are switched off | `~/Library/Application Support/Halliday/Extensions/<id>/`, and Halliday's preferences |
 | Halliday's volume (videos, Quest apps, its own sounds) | `~/Library/Application Support/Halliday/Quest/volume`, and Halliday's preferences |
 | Pointing a game's Wine prefix at that runtime, only when you ask (in Games, or `halliday --install-openvr`): one file, and a copy of the one it replaces, which Undo puts back. Games reads GameHub's list of games and its Steam library folder to find your VR games; it changes nothing of GameHub's | `drive_c/users/*/AppData/Local/openvr/openvrpaths.vrpath` in that prefix |
 | Halliday's OpenXR runtime for Windows VR games and the small router in front of it, and a status file the router reads to choose between Halliday and the runtime a game used before (whether Halliday is ready, whether the headset is worn; nothing else) | `~/Library/Application Support/Halliday/OpenVR/`, its `runtime-policy.json` and `AutoOpenXR/` |
 | Pointing a CrossOver bottle at that runtime, only when you ask: the OpenXR runtime key in the bottle's own registry, and a receipt of what it held before, which removing Halliday from the bottle puts back | `halliday-openxr-state.json` in that bottle |
 | MKV files repacked for playing | `~/Library/Caches/Halliday/Repacked/` |
+| Videos converted for playing, when macOS can't decode their picture (AV1, VP9…) and you choose Convert: a copy of each, as large as the video | `~/Library/Caches/Halliday/Converted/` |
 | Whether update checks are on and when the last one was; an update you chose to install, until it is in place, and its notes, until you have read them in the companion | Halliday's preferences, and `~/Library/Caches/app.halliday.Halliday/org.sparkle-project.Sparkle/` |
 | Cookies and data of the sites you visit (as in any browser) | WebKit's store for Halliday, under `~/Library/WebKit/` and `~/Library/Caches/` |
-| A log of what Halliday did, for fixing problems (app names and window titles, the hosts of VR pages, notices, which programs used the GPU) | `~/Library/Logs/Halliday.log`, and the run before as `Halliday.previous.log` |
+| A log of what Halliday did, for fixing problems (app names and window titles, the hosts of VR pages, notices, which programs used the GPU). **Keep logs** in the companion's Overview turns it off, with the Quest apps' run logs, and deletes the logs already written. **Hide app names in logs** (on unless you turn it off) names each Quest app by a pseudonym, Game 1, Game 2… in the order they were installed (the companion's Apps shows which is which), and the files you install from are logged by their kind only. Windows games and Mac windows are still named | `~/Library/Logs/Halliday.log`, and the run before as `Halliday.previous.log` |
 | Headset recordings, only if you make one with `halliday-probe -r` | where you choose |
 
 **Private tabs** keep nothing: no history, and their cookies and site data are gone once the last
@@ -99,6 +101,12 @@ on your Mac.
   download against it); it keeps none of what passes. Content you download in such an app is
   fetched by Halliday from the addresses the app gives, into that app's folder. This happens
   only while you have such an app open.
+- **Quest apps go online themselves**, as they would on a headset: an app signs in to its own
+  accounts, downloads its content and plays online with its own servers. These connections are
+  the app's, made by its player, not Halliday's. Meta's own services (oculus.com, meta.com,
+  facebook.com and their content hosts) are kept out of reach: Halliday has no Meta account, and
+  an app would otherwise send them the stand-in user it is given. The companion's Apps has an
+  Internet switch for each app: off, that app plays offline and reaches nothing.
 - **Extensions** you install (docs/extensions.md) are code from their authors, not Halliday's.
   One runs sealed off from your Mac: it answers its app's own calls, and the only connection it
   can ask Halliday to make is a download into that app's folder, from the hosts its manifest
@@ -110,7 +118,7 @@ on your Mac.
   else is sent, and nothing is installed before you have seen what the extension is.
 - **WebKit**, the engine of Halliday's browser and of Safari, may check addresses against lists of
   fraudulent sites through Apple. That is part of macOS, not of Halliday.
-- **ffmpeg**, if you install it for MKV files, runs on your Mac and doesn't go online.
+- **ffmpeg**, if you install it for MKV files and videos macOS can't decode, runs on your Mac and doesn't go online.
 - **Updates**, only if you ask: setup asks once whether Halliday should check for updates
   automatically, and the answer is no until you say yes (you can change it any time in the
   companion's Overview, or check once from the app menu's "Check for Updates…"). A check asks

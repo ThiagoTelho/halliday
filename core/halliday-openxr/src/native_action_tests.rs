@@ -113,6 +113,7 @@ impl Fixture {
                     last_host_tick: 1,
                     last_host_progress: Instant::now(),
                     frames: 0,
+                    submit_timing: Default::default(),
                 }),
                 ..Default::default()
             };

@@ -176,6 +176,7 @@ final class MouseOwner: @unchecked Sendable {
         lock.unlock()
         let frontmost = isFrontmost(hit)
         if !frontmost { raise(hit.window) }
+        else if hit.window.pid == ProcessInfo.processInfo.processIdentifier { takeKeys(hit.window) }
         // Wait a moment even when nothing covers the window: the preview window has just been told
         // to let clicks through, and the window server applies that asynchronously.
         let delay = frontmost ? 0.05 : 0.15
@@ -538,6 +539,19 @@ final class MouseOwner: @unchecked Sendable {
             return (w[kCGWindowNumber as String] as? CGWindowID) == hit.window.windowID
         }
         return true
+    }
+
+    /// One of Halliday's own windows (a browser), pressed while already in front: it is given
+    /// the keyboard, which the press alone doesn't do while the headset's window can't hold it
+    /// and Halliday isn't the active app. What is typed then goes to its page.
+    private func takeKeys(_ w: WindowSnapshot) {
+        let number = Int(w.windowID)
+        DispatchQueue.main.async {
+            guard Settings.shared.macKeyboardInHeadset,
+                  let window = NSApp.windows.first(where: { $0.windowNumber == number }), !window.isKeyWindow || !NSApp.isActive else { return }
+            NSApp.activate()
+            window.makeKey()
+        }
     }
 
     /// Activates the window's app and raises the window, on a background queue: Accessibility

@@ -34,6 +34,11 @@ final class VideoPlayer {
     private var endObserver: NSObjectProtocol?
     /// Called with a message for the user and whether it is a problem.
     var onNotice: ((String, Bool) -> Void)?
+    /// A question with one action: the text, the button's title, what it does.
+    var onAsk: ((String, String, @escaping @MainActor () -> Void) -> Void)?
+    /// Opens so far, so a conversion that ends after another open (or a close) is let go.
+    private var openCount = 0
+    private var conversion: VideoConversion.Job?
     /// Called with the subtitle to show now (nil: none).
     var onSubtitle: ((String?) -> Void)?
 
@@ -319,9 +324,13 @@ final class VideoPlayer {
     /// page's cookies and headers (Referer, User-Agent) and a name to guess the format from (the
     /// page title plus the file name: VR sites put "180", "SBS"… in titles); `startAt` resumes
     /// where the page was.
+    /// `convert`: the user asked for a video macOS can't decode to be converted (it is offered,
+    /// never started unasked: a long one takes hours).
     func open(_ url: URL, head: HeadPose, cookies: [HTTPCookie] = [], headers: [String: String] = [:],
-              nameHint: String? = nil, startAt: Double = 0) async {
+              nameHint: String? = nil, startAt: Double = 0, convert: Bool = false) async {
         close()
+        openCount &+= 1
+        let opening = openCount, original = url
         // Matroska: macOS can't read the container. With ffmpeg on the Mac its streams are repacked
         // into an MP4 (no re-encoding of the picture), once, and that is played.
         var url = url, nameHint = nameHint
@@ -339,10 +348,65 @@ final class VideoPlayer {
             nameHint = nameHint ?? url.lastPathComponent
             url = repacked
         }
+        // A picture macOS can't decode: only its sound would play. HEVC labelled `hev1` is read
+        // as `hvc1` as it is played, the file untouched (RelabeledVideo.swift); a codec the Mac
+        // has no decoder for (AV1 before the M3, VP9, 10-bit H.264…) is converted once through
+        // ffmpeg, and the copy played (VideoConversion.swift).
+        var relabeled: RelabeledVideo?
+        if url.isFileURL, !(await VideoConversion.decodable(url)) {
+            let name = original.deletingPathExtension().lastPathComponent
+            let file = url
+            relabeled = await Task.detached(priority: .userInitiated) { RelabeledVideo.relabeled(file) }.value
+            if relabeled != nil {
+                log("[video] HEVC labelled hev1: read as hvc1")
+            } else if let copy = VideoConversion.existingCopy(of: original) {
+                url = copy
+            } else {
+                guard VideoConversion.ffmpeg != nil else {
+                    onNotice?("\(name) is in a format macOS can't decode. With ffmpeg on the Mac (brew install ffmpeg), Halliday converts it to play it", true)
+                    return
+                }
+                let probe = AVURLAsset(url: url)
+                let duration = (try? await probe.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+                guard convert else {
+                    // How long it would take: about 1.4× real time at 4K (3840 × 1920) on an M2
+                    // Pro, slower in proportion to the pixels.
+                    var pixels = 3840.0 * 1920
+                    if let track = try? await probe.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize) {
+                        pixels = max(Double(abs(size.width * size.height)), 1)
+                    }
+                    let minutes = Int((duration / 1.4 * pixels / (3840 * 1920) / 60).rounded(.up))
+                    let estimate = minutes < 2 ? "a minute or so" : minutes < 90 ? "about \(minutes) min" : "about \(Int((Double(minutes) / 60).rounded())) h"
+                    onAsk?("\(name) is in a format macOS can't decode (only its sound would play). Converting it takes \(estimate), once", "Convert") { [weak self] in
+                        Task { await self?.open(original, head: head, nameHint: nameHint, startAt: startAt, convert: true) }
+                    }
+                    return
+                }
+                let job = VideoConversion.Job()
+                conversion = job
+                log("[video] converting a video whose picture macOS can't decode (\(Int(duration)) s)")
+                onNotice?("Converting \(name) for this Mac. Closing the video stops it", false)
+                let converted = await job.run(original, duration: duration) { [weak self] done, left in
+                    guard let self, self.openCount == opening else { return }
+                    let rest = left < 60 ? "less than a minute" : "about \(Int((left / 60).rounded(.up))) min"
+                    self.onNotice?("Converting \(name): \(Int(done * 100)) %, \(rest) left", false)
+                }
+                // Another video opened, or this one closed, meanwhile: that stopped it.
+                guard openCount == opening else { return }
+                conversion = nil
+                guard let converted else {
+                    onNotice?("\(name) couldn't be converted", true)
+                    return
+                }
+                log("[video] converted")
+                url = converted
+            }
+            nameHint = nameHint ?? original.lastPathComponent
+        }
         var options: [String: Any] = [:]
         if !cookies.isEmpty { options[AVURLAssetHTTPCookiesKey] = cookies }
         if !headers.isEmpty { options["AVURLAssetHTTPHeaderFieldsKey"] = headers }
-        let asset = AVURLAsset(url: url, options: options)
+        let asset = relabeled?.asset() ?? AVURLAsset(url: url, options: options)
         self.nameHint = nameHint
         do {
             guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -425,6 +489,10 @@ final class VideoPlayer {
     }
 
     func close() {
+        // A conversion under way is for the video being closed (and the open waiting on it lets go).
+        openCount &+= 1
+        conversion?.cancel()
+        conversion = nil
         let wasOpen = player != nil
         saveResumePosition()
         defer { if wasOpen { onOpenChange?(false) } }
@@ -604,9 +672,7 @@ final class VideoPlayer {
 
     // --- Matroska through ffmpeg ---
 
-    private static var ffmpegPath: String? {
-        ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
+    private static var ffmpegPath: String? { VideoConversion.ffmpeg }
 
     /// Repacks `source` (an MKV) into an MP4 in the caches folder: the picture is copied as it is,
     /// the sound becomes AAC, and its first text subtitle track is written beside it as .srt. Kept

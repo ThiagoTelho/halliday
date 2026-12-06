@@ -164,20 +164,15 @@ if arguments.contains("--probe") {
     exit(0)
 }
 
-// Launched from Finder or `open`: there is no terminal, so log to a file (`make open` tails it).
-if isatty(STDOUT_FILENO) == 0 {
-    let logPath = RuntimePaths.log.path
-    // The run before is kept beside it: a session worth reading is often followed by a restart
-    // (or a test run) before anyone reads it.
-    let previous = RuntimePaths.log.deletingPathExtension().appendingPathExtension("previous.log").path
-    try? FileManager.default.removeItem(atPath: previous)
-    try? FileManager.default.moveItem(atPath: logPath, toPath: previous)
-    freopen(logPath, "w", stdout)
-    freopen(logPath, "a", stderr)
-}
+// Launched from Finder or `open`: there is no terminal, so log to a file (`make open` tails it),
+// or nowhere when the user turned logs off (LogPrivacy.swift). The Quest apps' pseudonyms are
+// known before the first line, and every app has one.
+LogPrivacy.startLog()
+QuestApps.assignAliases()
+LogPrivacy.know(QuestApps.installed())
 
-print("Halliday (core \(String(cString: halliday_core_version())))")
-print("[permissions] screen recording: \(CGPreflightScreenCaptureAccess() ? "yes" : "no") · accessibility: \(AXIsProcessTrusted() ? "yes" : "no")")
+log("Halliday (core \(String(cString: halliday_core_version())))")
+log("[permissions] screen recording: \(CGPreflightScreenCaptureAccess() ? "yes" : "no") · accessibility: \(AXIsProcessTrusted() ? "yes" : "no")")
 // Killed (kill, Ctrl+C, logout): quit normally, so windows in VR go back to their place.
 let terminationSignals: [DispatchSourceSignal] = [SIGTERM, SIGINT, SIGHUP].map { sig in
     signal(sig, SIG_IGN)

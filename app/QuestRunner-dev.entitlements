@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Klepton's runner in development builds only. Signed with the local "Halliday Dev" identity,
-  which has no Team ID, the hardened runtime would refuse the runner's own libraries (SDL3,
-  MoltenVK, the OpenXR runtime): library validation is off for that reason alone.
-  Releases sign the runner and its libraries with one team's Developer ID and give it no
-  entitlements at all: measured, a Quest app's player ran as before (the same frames
-  a second) with the hardened runtime, library validation on and no exceptions.
+  Klepton's runner in development builds. Two exceptions to the hardened runtime:
+
+  - Unsigned executable memory: Klepton loads an app's ARM64 libraries itself (kl_image.c), mapping
+    them, writing their relocations and only then making the pages executable. Those pages are
+    signed by nobody, and without this exception macOS kills the runner as the app's main library
+    starts ("CODE SIGNING: … rejecting invalid page", status 9; measured 2026-11-30, every app).
+    Releases need it too: app/QuestRunner.entitlements.
+  - Library validation off: the local "Halliday Dev" identity has no Team ID, so the hardened
+    runtime would refuse the runner's own libraries (SDL3, MoltenVK, the OpenXR runtime).
+    Releases sign everything with one team's Developer ID and don't need it.
 -->
 <plist version="1.0">
 <dict>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 </dict>

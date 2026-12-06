@@ -23,8 +23,9 @@ final class FileBrowser: VRPanel {
 
     /// What the panel lists: videos only, or every file.
     enum Mode {
-        /// Videos and folders; every file; or folders and Android app files (`.apk`), to
-        /// choose one to install (from Games).
+        /// Videos and folders; every file; or folders and Android app files (`.apk`, an app's
+        /// data file `.obb`, a `.zip` or `.xapk` holding an APK), to choose one to install
+        /// (from Games).
         case videos, files, apps
         var folderKey: String { ["fileBrowserFolder", "filesFolder", "appsFolder"][self == .videos ? 0 : self == .files ? 1 : 2] }
     }
@@ -236,7 +237,9 @@ final class FileBrowser: VRPanel {
             if v.isDirectory == true, v.isPackage != true {
                 list.append(Entry(url: item, name: item.lastPathComponent, kind: .folder, size: 0))
             } else if mode == .apps {
-                if item.pathExtension.lowercased() == "apk" {
+                // APKs, their data files, and archives holding an APK (only the archive's
+                // directory is read).
+                if QuestApps.isInstallable(item) {
                     list.append(Entry(url: item, name: item.lastPathComponent, kind: .other, size: Int64(v.fileSize ?? 0)))
                 }
             } else if let type, type.conforms(to: .movie) || type.conforms(to: .video) || item.pathExtension.lowercased() == "mkv" {
@@ -281,13 +284,10 @@ final class FileBrowser: VRPanel {
             for url in urls {
                 let asset = AVURLAsset(url: url)
                 let length = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
-                let generator = AVAssetImageGenerator(asset: asset)
-                generator.appliesPreferredTrackTransform = true
-                // Large enough for a tile of the wall after one eye is cut out of a 3D frame.
-                generator.maximumSize = CGSize(width: 1100, height: 620)
-                generator.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
-                generator.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
-                guard var image = try? await generator.image(at: CMTime(seconds: length > 0 ? min(10, length / 2) : 10, preferredTimescale: 600)).image
+                // Large enough for a tile of the wall after one eye is cut out of a 3D frame;
+                // through ffmpeg for a picture macOS can't decode (VideoConversion.swift).
+                guard var image = await VideoConversion.picture(of: url, at: length > 0 ? min(10, length / 2) : 10,
+                                                                maxSize: CGSize(width: 1100, height: 620), tolerance: 2)
                 else { continue }
                 let badge: String?
                 (image, badge) = Self.tilePicture(image, name: url.lastPathComponent)
@@ -420,15 +420,11 @@ final class FileBrowser: VRPanel {
         Task { [weak self] in
             let asset = AVURLAsset(url: url)
             guard let length = try? await asset.load(.duration).seconds, length.isFinite, length > 8 else { return }
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 1100, height: 620)
-            // Near enough is good enough, and far quicker than the exact frame.
-            generator.requestedTimeToleranceBefore = CMTime(seconds: 3, preferredTimescale: 600)
-            generator.requestedTimeToleranceAfter = CMTime(seconds: 3, preferredTimescale: 600)
             var pictures: [CGImage] = []
             for part in [0.25, 0.5, 0.75] {
-                guard let image = try? await generator.image(at: CMTime(seconds: length * part, preferredTimescale: 600)).image else { continue }
+                // Near enough is good enough, and far quicker than the exact frame.
+                guard let image = await VideoConversion.picture(of: url, at: length * part, maxSize: CGSize(width: 1100, height: 620), tolerance: 3)
+                else { continue }
                 pictures.append(Self.tilePicture(image, name: url.lastPathComponent).image)
             }
             guard let self, !pictures.isEmpty else { return }
@@ -446,14 +442,10 @@ final class FileBrowser: VRPanel {
                 let videos = await Task.detached(priority: .utility) { (Self.read(folder, mode: .videos) ?? []).filter { $0.kind == .video }.map(\.url) }.value
                 var pictures: [CGImage] = []
                 for url in videos.prefix(4) {
-                    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-                    generator.appliesPreferredTrackTransform = true
-                    generator.maximumSize = CGSize(width: 560, height: 320)
-                    generator.requestedTimeToleranceBefore = CMTime(seconds: 5, preferredTimescale: 600)
-                    generator.requestedTimeToleranceAfter = CMTime(seconds: 5, preferredTimescale: 600)
                     // Ten seconds in, or the start of a video shorter than that.
-                    var image = try? await generator.image(at: CMTime(seconds: 10, preferredTimescale: 600)).image
-                    if image == nil { image = try? await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image }
+                    let size = CGSize(width: 560, height: 320)
+                    var image = await VideoConversion.picture(of: url, at: 10, maxSize: size, tolerance: 5)
+                    if image == nil { image = await VideoConversion.picture(of: url, at: 1, maxSize: size, tolerance: 5) }
                     guard let image else { continue }
                     pictures.append(Self.tilePicture(image, name: url.lastPathComponent).image)
                 }
@@ -591,7 +583,7 @@ final class FileBrowser: VRPanel {
                         detail: "Folders and videos you keep here show up as soon as they are added.", action: ("elsewhere", "Look in \(elsewhere)"))
             } else if mode == .apps {
                 message(ctx, in: area, symbol: "square.and.arrow.down", title: "No app files in this folder",
-                        detail: "Apps made for standalone headsets come as .apk files. Choose one and Halliday installs it into Games.",
+                        detail: "Apps made for standalone headsets come as .apk files, large ones with a data file (.obb) or both in a .zip. Choose one and Halliday installs it into Games.",
                         action: ("elsewhere", "Look in \(elsewhere)"))
             } else {
                 message(ctx, in: area, symbol: "folder", title: "This folder is empty",

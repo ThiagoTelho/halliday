@@ -55,11 +55,12 @@ enum ControlsGuide {
                 Entry(input: "Circle / Triangle", does: "The game's B / Y button (menu in SteamVR games)"),
                 Entry(input: "Options / Create", does: "The game's system button"),
                 Entry(input: "Esc", does: "Halliday's menu over the game, from the keyboard"),
+                Entry(input: "The Mac's keyboard", does: "Types into a Quest app's text field while one is open: Return when done, Esc to cancel, ⌘V to paste"),
                 Entry(input: "W A S D · Q E", does: "Walk, and down or up, from the keyboard"),
                 Entry(input: "⌥ + mouse", does: "Move the right hand (⌥⇧ the left); the wheel its reach; H brings both back"),
               ]),
         Topic(id: "keyboard", name: "Keyboard", symbol: "keyboard",
-              note: "While Halliday has the keyboard. Control twice gives the mouse and keyboard back to the Mac.",
+              note: "While Halliday has the keyboard. In the headset, choosing a text field gives it the Mac's keyboard: type there. Control twice gives the mouse and keyboard back to the Mac.",
               entries: [
                 Entry(input: "A · M · B", does: "Apps · Mac windows · browser"),
                 Entry(input: "O · E · N", does: "Videos · files · notes"),

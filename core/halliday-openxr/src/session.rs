@@ -403,6 +403,41 @@ struct Session {
     last_host_tick: u64,
     last_host_progress: Instant,
     frames: u64,
+    submit_timing: SubmitTiming,
+}
+
+/// What a frame's submission costs the application's thread, logged every 600 frames: the
+/// time between its frames, the readback (the GPU's copy, waited for, then into memory) and
+/// the copy into the bridge.
+#[derive(Default)]
+struct SubmitTiming {
+    last: Option<Instant>,
+    samples: Vec<[f32; 3]>,
+}
+
+impl SubmitTiming {
+    fn note(&mut self, start: Instant, read: Instant, done: Instant) {
+        let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+        let interval = self.last.map_or(0.0, |last| ms(start - last));
+        self.last = Some(start);
+        self.samples
+            .push([interval, ms(read - start), ms(done - read)]);
+        if self.samples.len() < 600 {
+            return;
+        }
+        let column = |i: usize| {
+            let mut v: Vec<f32> = self.samples.iter().map(|s| s[i]).collect();
+            v.sort_by(f32::total_cmp);
+            (v[v.len() / 2], v[v.len() * 95 / 100])
+        };
+        let (every, every95) = column(0);
+        let (read, read95) = column(1);
+        let (copy, copy95) = column(2);
+        eprintln!(
+            "[halliday-openxr] 600 frames: one every {every:.1} ms (95 % {every95:.1}); readback {read:.1} ms (95 % {read95:.1}), into the bridge {copy:.1} ms (95 % {copy95:.1})"
+        );
+        self.samples.clear();
+    }
 }
 
 // SAFETY: the Metal objects are only used under the runtime's lock, and Metal's command queues,
@@ -1007,6 +1042,7 @@ unsafe extern "system" fn create_session(
             last_host_tick: host_tick,
             last_host_progress: Instant::now(),
             frames: 0,
+            submit_timing: SubmitTiming::default(),
         });
         if let Some(s) = r.session.as_mut() {
             s.quit_requests = s.side.requests().0;
@@ -2469,6 +2505,7 @@ unsafe extern "system" fn end_frame(
         };
         let mut reads = [empty_read; 10];
         let mut read_count = 0;
+        let submit_start = Instant::now();
         for eye in 0..2 {
             s.readback[eye].resize(bytes, 0);
             if let Some(images) = eyes {
@@ -2511,6 +2548,7 @@ unsafe extern "system" fn end_frame(
         {
             return xr::Result::ERROR_RUNTIME_FAILURE;
         }
+        let read_done = Instant::now();
         if let Some(images) = eyes {
             for eye in 0..2 {
                 let (horizontal, vertical) = projection_flips[eye];
@@ -2569,6 +2607,10 @@ unsafe extern "system" fn end_frame(
         );
         if published {
             s.frames += 1;
+        }
+        if eyes.is_some() {
+            s.submit_timing
+                .note(submit_start, read_done, Instant::now());
         }
         // A host-held panel picture makes the bounded transport drop this frame
         // without mutating the preceding frame. The application keeps running.

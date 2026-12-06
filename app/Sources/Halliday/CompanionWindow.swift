@@ -233,25 +233,29 @@ final class CompanionModel: ObservableObject {
             installFromGitHub(url.absoluteString)
             return
         }
-        // An extension: a .hallidayext folder, a .zip, or any folder holding a manifest.json.
+        // A Quest app: an .apk, its data file (.obb), an archive holding an APK (.zip, .xapk) or
+        // a folder with an APK in it (SideQuest's bundles unpacked).
         let ext = url.pathExtension.lowercased()
-        if ext == "hallidayext" || ext == "zip" || FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
+        let fm = FileManager.default
+        let holdsAPK = ext != "hallidayext" && ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).contains { $0.lowercased().hasSuffix(".apk") }
+        if QuestApps.isInstallable(url) || holdsAPK {
+            notice = "Installing \(url.deletingPathExtension().lastPathComponent)…"
+            onInstall?(url)
+            return
+        }
+        // An extension: a .hallidayext folder, a .zip, or any folder holding a manifest.json.
+        if ext == "hallidayext" || ext == "zip" || fm.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
             openExtension(url)
             return
         }
-        guard ext == "apk" else {
-            notice = "\(url.lastPathComponent) is neither an app (.apk) nor an extension"
-            return
-        }
-        notice = "Installing \(url.deletingPathExtension().lastPathComponent)…"
-        onInstall?(url)
+        notice = "\(url.lastPathComponent) is neither an app (.apk, .obb, or a .zip holding them) nor an extension"
     }
 
     func chooseAPK() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.allowedContentTypes = ["apk", "obb", "xapk", "zip"].map { UTType(filenameExtension: $0) ?? .data }
         panel.allowsMultipleSelection = true
-        panel.message = "Choose apps made for standalone headsets (.apk files) to install in Halliday"
+        panel.message = "Choose apps made for standalone headsets (.apk files), their data files (.obb), or archives holding both (.zip)"
         panel.prompt = "Install"
         guard panel.runModal() == .OK else { return }
         for url in panel.urls { install(url) }
@@ -614,8 +618,46 @@ private struct OverviewPane: View {
                     .controlSize(.large)
             }
         } }
-        Text("Halliday keeps running in the headset with this window closed: click Halliday in the Dock (or Window > Companion) to open it again. Drop an .apk file anywhere here to install it.")
+        LogsCard()
+        Text("Halliday keeps running in the headset with this window closed: click Halliday in the Dock (or Window > Companion) to open it again. Drop an .apk file (or its .obb, or a .zip holding them) anywhere here to install it.")
             .font(.callout).foregroundStyle(.secondary)
+    }
+}
+
+/// What Halliday's logs keep (`LogPrivacy`): whether they are written at all, and whether apps
+/// are named in them or only by pseudonym.
+private struct LogsCard: View {
+    @State private var keep = LogPrivacy.logsOn
+    @State private var pseudonyms = LogPrivacy.pseudonyms
+    @State private var confirmingOff = false
+    var body: some View {
+        CompanionCard(title: "Logs") {
+            Toggle(isOn: Binding(get: { keep }, set: { on in if on { keep = true; LogPrivacy.setLogsOn(true) } else { confirmingOff = true } })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Keep logs")
+                    Text("What Halliday and the apps it runs do, written on this Mac only, for finding out what went wrong. Nothing is sent anywhere.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            Toggle(isOn: Binding(get: { pseudonyms }, set: { pseudonyms = $0; LogPrivacy.setPseudonyms($0) })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Hide app names in logs")
+                    Text("Apps are Game 1, Game 2… in the order they were installed (Apps shows which is which), so a log can be shared without saying what you play.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .disabled(!keep)
+            if keep {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([LogPrivacy.halliday]) } label: { Label("Show the log", systemImage: "doc.text.magnifyingglass") }
+            }
+        }
+        .confirmationDialog("Stop keeping logs?", isPresented: $confirmingOff) {
+            Button("Stop and delete them", role: .destructive) { keep = false; LogPrivacy.setLogsOn(false) }
+        } message: {
+            Text("Halliday's log and the logs of the apps' last runs are deleted, and nothing is written until you turn this on again. Without them, a problem is harder to find.")
+        }
     }
 }
 
@@ -733,6 +775,8 @@ private struct SpacePane: View {
             Text("Interface animations only; game frame rate is unchanged.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Open the keyboard when a text field is chosen", isOn: model.setting(\.keyboardAuto))
+            Toggle("Type with the Mac's keyboard in the headset", isOn: model.setting(\.macKeyboardInHeadset))
+                .help("Choose a text field in the headset (the address bar, a page, Notes, the search) and type on the Mac's own keyboard. Halliday becomes the active app while you do. Off, the Mac's keys stay with the app that has them.")
             Toggle("Remember the windows' layout for each set of apps", isOn: model.setting(\.rememberLayouts))
         }
         CompanionCard(title: "Place") {
@@ -767,7 +811,7 @@ private struct AppsPane: View {
                 Image(systemName: "square.and.arrow.down").font(.system(size: 26)).foregroundStyle(companionAccent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Apps made for standalone headsets").font(.headline)
-                    Text("Choose .apk files, or drop them on this window. They show in Games in the headset.").font(.callout).foregroundStyle(.secondary)
+                    Text("Choose .apk files, or drop them on this window, with their data files (.obb) when they have them, or a .zip holding both. They show in Games in the headset.").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Choose files…") { model.chooseAPK() }.controlSize(.large)
@@ -784,8 +828,22 @@ private struct AppsPane: View {
                         Text(app.name)
                         Text(app.canStart ? "Version \(app.version.isEmpty ? "unknown" : app.version) · \(app.engine)" : "Halliday can't start this kind of app yet")
                             .font(.callout).foregroundStyle(app.canStart ? Color.secondary : Color.orange)
+                        if !app.alias.isEmpty, LogPrivacy.pseudonyms {
+                            Text("\(app.alias) in logs").font(.callout).foregroundStyle(.secondary)
+                        }
+                        if app.dataFiles > 0 {
+                            Text("Data \(ByteCountFormatter.string(fromByteCount: app.dataBytes, countStyle: .file))").font(.callout).foregroundStyle(.secondary)
+                        } else if app.needsData {
+                            Text("Needs its data file (.obb): drop it on this window").font(.callout).foregroundStyle(Color.orange)
+                        }
                     }
                     Spacer()
+                    Toggle("Internet", isOn: Binding(get: { app.online }, set: { on in
+                        app.setNetwork(on)
+                        model.rescan()
+                    }))
+                    .toggleStyle(.switch)
+                    .help("Its own sign-in and downloads, as on a headset. Off, it plays offline. Meta's own services stay out of reach either way: there is no Meta account here.")
                     if app.canStart, model.status.onHeadset { Button("Play") { model.onPlay?(app) } }
                     Button("Settings…") { editing = app }
                     Button("Show files") { NSWorkspace.shared.open(app.folder) }
@@ -872,7 +930,7 @@ private struct AppSettingsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Settings for \(app.name)").font(.title3.weight(.semibold))
-            Text("Only what this app needs that others don't. \"network\": true or false lets its player use the network or not; \"runner\" holds settings for the player itself, each a name and a value in quotes.")
+            Text("Only what this app needs that others don't. \"network\": false keeps it off the internet (it is online otherwise, as on a headset); \"runner\" holds settings for the player itself, each a name and a value in quotes.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))

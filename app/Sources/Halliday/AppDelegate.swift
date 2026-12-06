@@ -75,10 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// One sensor-time target shared by position, orientation and public motion.
     /// Resolve the sensor first; fixed pointer/game mounts are applied afterwards.
     private func sensePredicted(_ hand: SenseControllers.Hand, _ state: SenseControllers.State,
-                                now: Double) -> SensePoseTimeline.Sample? {
+                                now: Double, ahead: Double = 0) -> SensePoseTimeline.Sample? {
         SensePoseTimeline.sample(orientation: state.orientation, bodyAngular: state.angularVelocity,
             sampleHostNs: state.sampleHostNs, reportAge: state.age, now: now,
-            frameTarget: HeadsetView.frameTarget, fallbackLead: (view?.lookaheadMs ?? 30) / 1000,
+            frameTarget: HeadsetView.frameTarget + ahead, fallbackLead: (view?.lookaheadMs ?? 30) / 1000 + ahead,
             historical: { sense.orientation(hand, atHostNs: $0) })
     }
 
@@ -297,6 +297,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// not the head of the frame it is sent in. Off: it showed nothing to the user, and a
     /// prediction that far carries a vibration of the head into the pose.
     private static let predictsForApps = CommandLine.arguments.contains("--app-prediction")
+    /// How much further ahead than Halliday's own frame a Quest app's hands are predicted: the
+    /// app draws them into a frame seen `GameBridge.lead` after the frame their pose was
+    /// published in (about 25 ms at 60 frames a second, 2026-11-30), and Halliday's OpenXR
+    /// runtime hands the app the pose as published. Unlike the head, which Halliday turns to
+    /// its newest orientation when the frame is shown, nothing corrects the hands afterwards.
+    /// Windows games' runtime predicts by itself. `--no-hand-lead` for without, to compare.
+    private static let handLeadOff = CommandLine.arguments.contains("--no-hand-lead")
+    private var gameHandLead: Double {
+        guard !Self.handLeadOff, QuestApps.shared.runningPackage != nil, let lead = game?.lead else { return 0 }
+        return min(max(lead, 0), 0.06)
+    }
     /// The head `lead` seconds after this frame is seen, as the tracker predicts it (the
     /// simulator's and a recording's heads are given as they are).
     private func headAhead(_ head: HeadPose, by lead: Double) -> HeadPose {
@@ -322,13 +333,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     /// Physical HMD output never participates in the desktop focus chain.
     /// A running game includes its paused Halliday dashboard.
     private func activateSceneApplication() {
-        guard game?.isPresenting != true, !(window is HeadsetWindow) else { return }
+        // On the headset only when the Mac's keyboard is to type there (`macKeyboardInHeadset`).
+        guard game?.isPresenting != true, !(window is HeadsetWindow) || Settings.shared.macKeyboardInHeadset else { return }
         NSApp.activate()
     }
 
     private func raiseSceneWindowForDesktopInput() {
         guard game?.isPresenting != true, let window else { return }
-        if window is HeadsetWindow { window.orderFront(nil) }
+        if window is HeadsetWindow, !window.canBecomeKey { window.orderFront(nil) }
         else { window.makeKeyAndOrderFront(nil) }
     }
 
@@ -512,6 +524,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
                 photoControls = nil
             }
             lastDockClock = 0
+        }
+        video?.onAsk = { [weak self] text, title, run in
+            self?.notify(text, symbol: "film", kind: .warning, action: (title, run), seconds: 20)
         }
         video?.onNotice = { [weak self] text, problem in
             self?.notify(text, kind: problem ? .warning : .progress, seconds: problem ? nil : 60)
@@ -1912,6 +1927,8 @@ if !open, passthroughForVideo {
                 stick: state.stick)
             if let floorStick { game?.raise(by: floorStick) }
             if gameActive, let game {
+                let lead = gameHandLead
+                let predicted = lead > 0 ? sensePredicted(hand, state, now: now, ahead: lead) ?? predicted : predicted
                 let forward = head.orientation.act(SIMD3<Float>(0, 0, -1))
                 let heading = simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
                 let guess = head.position + heading.act(SIMD3(hand == .left ? -0.20 : 0.20, -0.30, -0.42))
@@ -2032,7 +2049,13 @@ if !open, passthroughForVideo {
     var isEditingAddress: Bool { browserBar?.isEditing == true }
 
     /// ⌘V while Halliday has the keyboard.
-    func pasteIntoAddressBar() { browserBar?.paste() }
+    func pasteIntoAddressBar() {
+        if QuestApps.shared.textFieldOpen, !gameAway, let text = NSPasteboard.general.string(forType: .string) {
+            QuestApps.shared.type(.text(text))
+            return
+        }
+        browserBar?.paste()
+    }
 
     // While a window is in use the event tap owns the mouse; presses on Halliday's panels come from it.
 
@@ -2171,6 +2194,7 @@ if !open, passthroughForVideo {
     /// Text from the virtual keyboard goes to the Halliday field being edited, else to the app of
     /// the window in use.
     private func keyboardTyped(_ text: String) {
+        if QuestApps.shared.type(.text(text)) { return }
         if let bar = browserBar, bar.isEditing {
             bar.insert(text)
         } else if launcherOpen, let launcher {
@@ -2185,6 +2209,15 @@ if !open, passthroughForVideo {
     }
 
     private func keyboardPressed(_ key: KeyboardPanel.Special) {
+        if QuestApps.shared.textFieldOpen {
+            switch key {
+            case .delete: QuestApps.shared.type(.deleteBackward)
+            case .enter: QuestApps.shared.type(.done)
+            case .escape: QuestApps.shared.type(.cancel)
+            case .left, .right, .tab: break
+            }
+            return
+        }
         if let bar = browserBar, bar.isEditing {
             switch key {
             case .delete: bar.deleteBackward()
@@ -2748,9 +2781,11 @@ if !open, passthroughForVideo {
     /// Shows a short message in VR for a few seconds (and logs it).
     /// `kind`: information, a warning (something couldn't be done), or progress (a spinner, until
     /// the next notice or `seconds`). `action`: a button on the notice for the way forward.
+    /// `logged`: what the log says instead of the text, when the text names something the log
+    /// mustn't (a file chosen by the user).
     func notify(_ text: String, symbol: String? = nil, kind: NoticePanel.Kind = .info,
-                action: (title: String, run: () -> Void)? = nil, seconds: Double? = nil) {
-        log("[notice] \(text)")
+                action: (title: String, run: () -> Void)? = nil, seconds: Double? = nil, logged: String? = nil) {
+        log("[notice] \(logged ?? text)")
         guard let notice else { return }
         notice.show(text, symbol: symbol, kind: kind, action: action)
         notice.place(head: currentHead, distance: overlayDistance(0.95), below: 13)
@@ -2804,8 +2839,9 @@ if !open, passthroughForVideo {
                 p.onOpenText = { [weak self] url in self?.toggleNotes(opening: url) }
                 p.onOpenOther = { [weak self] url in
                     self?.fileBrowserOpen = false
-                    // An Android package is a Quest app to install, not a file for a Mac app.
-                    if url.pathExtension.lowercased() == "apk" {
+                    // An Android package (or its data file, or a bundle holding one) is a Quest
+                    // app to install, not a file for a Mac app.
+                    if QuestApps.isInstallable(url) {
                         // Chosen from Games: back to Games, where it shows once installed.
                         let fromGames = self?.fileBrowser?.mode == .apps
                         self?.installQuestApp(url)
@@ -4426,22 +4462,65 @@ if !open, passthroughForVideo {
 
     // --- Quest apps (ROADMAP W15.3; `QuestApps.swift`) ---
 
-    /// Installs an APK the user opened (Files) into Halliday's own folder, off the main thread.
-    private func installQuestApp(_ apk: URL) {
-        notify("Installing \(apk.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 60)
+    /// Installs what the user opened (Files) or dropped on the companion into Halliday's own
+    /// folder, off the main thread: an APK, an app's data file (.obb), or a bundle of both.
+    /// One at a time, in a queue: files dropped together arrive one by one, and an app's data
+    /// file installed before its app would find no app to go to, so what arrives within a
+    /// moment is taken together, apps before data files (an APK also takes the data files lying
+    /// beside it: the second copy is then skipped as already there).
+    private func installQuestApp(_ file: URL) {
+        questInstalls.append(file)
+        // Its file's name says nothing in the log: it may name the app before Halliday knows
+        // which app it is (`LogPrivacy`).
+        notify("Installing \(file.deletingPathExtension().lastPathComponent)", symbol: "square.and.arrow.down", kind: .progress, seconds: 600,
+               logged: "Installing a .\(file.pathExtension.lowercased()) file")
+        guard !questInstalling else { return }
+        questInstalling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.installQueuedQuestApps() }
+    }
+
+    private var questInstalls: [URL] = []
+    private var questInstalling = false
+
+    private func installQueuedQuestApps() {
+        let files = questInstalls.sorted { ($0.pathExtension.lowercased() == "obb" ? 1 : 0) < ($1.pathExtension.lowercased() == "obb" ? 1 : 0) }
+        questInstalls = []
+        guard !files.isEmpty else {
+            questInstalling = false
+            return
+        }
         Task.detached(priority: .userInitiated) {
-            let result = Result { try QuestApps.shared.install(apk) }
-            await MainActor.run {
-                switch result {
-                case .success(let app):
-                    log("[quest] installed \(app.name) \(app.version) (\(app.package), \(app.engine))")
-                    GameLibrary.shared.refresh()
-                    self.notify(app.canStart ? "\(app.name) is installed: it is in Games" : "\(app.name) is installed, but Halliday can't start this kind of app yet",
-                                symbol: "gamecontroller")
-                case .failure(let error):
-                    log("[quest] install failed: \(error)")
-                    self.notify("\(error)", symbol: "exclamationmark.triangle")
+            var said: [String] = []
+            var saidInLog: [String] = []
+            var packages: Set<String> = []
+            var failed = false
+            for file in files {
+                do {
+                    for done in try QuestApps.shared.install(file) {
+                        let app = done.app
+                        log("[quest] installed \(done.onlyData ? "data for " : "")\(app.name) \(app.version) (\(app.package), \(app.engine)); "
+                            + "\(app.dataFiles) data file(s), \(done.dataAdded) bytes added")
+                        // A data file the APK beside it already brought adds nothing and says nothing.
+                        if !(done.onlyData && done.dataAdded == 0 && packages.contains(app.package)) {
+                            said.append(QuestApps.describe(done))
+                            saidInLog.append(QuestApps.describe(done))
+                        }
+                        packages.insert(app.package)
+                    }
+                } catch {
+                    log("[quest] install of a .\(file.pathExtension.lowercased()) file failed: \(error)")
+                    said.append("\(file.lastPathComponent): \(error)")
+                    saidInLog.append("a .\(file.pathExtension.lowercased()) file: \(error)")
+                    failed = true
                 }
+            }
+            await MainActor.run {
+                GameLibrary.shared.refresh()
+                let text = said.joined(separator: "\n")
+                self.companion?.model.notice = text
+                self.notify(text, symbol: failed ? "exclamationmark.triangle" : "gamecontroller", seconds: 8,
+                            logged: saidInLog.joined(separator: "\n"))
+                self.installQueuedQuestApps()
             }
         }
     }
@@ -4477,6 +4556,12 @@ if !open, passthroughForVideo {
 
     private func startQuestPlayer(_ app: QuestApp, session: URL? = nil, extras: URL? = nil, ended: (@MainActor (Int32) -> Void)? = nil) {
         do {
+            QuestApps.shared.onTextField = { [weak self] open, secure in
+                guard open else { return }
+                self?.notify(secure ? "Type the password on the Mac's keyboard: Return when done, Esc to cancel"
+                                    : "Type on the Mac's keyboard: Return when done, Esc to cancel",
+                             logged: "[quest] the app asks for text")
+            }
             try QuestApps.shared.launch(app, session: session, extras: extras) { status in
                 Task { @MainActor in
                     ended?(status)
@@ -4484,14 +4569,19 @@ if !open, passthroughForVideo {
                     log("[quest] \(app.name) ended (status \(status)); its log: \(logFile.path)")
                     // An app that gave up says why in what it printed: shown, and kept on its card.
                     guard status != 0, status != 15 else { return }
-                    let why = QuestApps.lastFailure(in: logFile) ?? "It stopped (status \(status)); its log says more."
+                    let why = QuestApps.shared.failure(of: app.package) ?? "It stopped (status \(status))\(LogPrivacy.logsOn ? "; its log says more" : "")."
                     GameLibrary.shared.recordLaunch(exe: app.name, minutes: nil, problem: why)
                     GameLibrary.shared.refresh()
                     self.notify("\(app.name) stopped: \(why)", symbol: "exclamationmark.triangle")
                 }
             }
             log("[quest] starting \(app.name) (\(app.package))")
-            notify("Starting \(app.name)", symbol: "gamecontroller", kind: .progress, seconds: 20)
+            if app.needsData && app.dataFiles == 0 {
+                notify("\(app.name) keeps its content in a data file (.obb) that isn't installed: it may not get past loading",
+                       symbol: "exclamationmark.triangle")
+            } else {
+                notify("Starting \(app.name)", symbol: "gamecontroller", kind: .progress, seconds: 20)
+            }
         } catch {
             log("[quest] \(app.name) didn't start: \(error)")
             notify("\(error)", symbol: "exclamationmark.triangle")
@@ -4516,7 +4606,31 @@ if !open, passthroughForVideo {
 
     /// A key while a game presents: the emulated controllers' (Space, Tab, arrows; Shift: left hand).
     func gameKey(_ event: NSEvent, down: Bool) -> Bool {
-        game?.key(event.keyCode, down: down, shift: event.modifierFlags.contains(.shift)) == true
+        if questTyped(event, down: down) { return true }
+        return game?.key(event.keyCode, down: down, shift: event.modifierFlags.contains(.shift)) == true
+    }
+
+    /// The Mac's keyboard while a Quest app waits for text: every key is the field's (Return
+    /// ends it, Esc cancels it, ⌘V pastes), none the game's or Halliday's.
+    private func questTyped(_ event: NSEvent, down: Bool) -> Bool {
+        let apps = QuestApps.shared
+        guard apps.textFieldOpen, !gameAway else { return false }
+        guard down else { return true }
+        switch event.keyCode {
+        case 36, 76: apps.type(.done)
+        case 53: apps.type(.cancel)
+        case 51: apps.type(.deleteBackward)
+        default:
+            if event.modifierFlags.contains(.command) {
+                if event.charactersIgnoringModifiers == "v", let text = NSPasteboard.general.string(forType: .string) {
+                    apps.type(.text(text))
+                }
+            } else if let text = event.characters {
+                // Arrows and function keys arrive as private-use characters: not text.
+                apps.type(.text(String(text.unicodeScalars.filter { !(0xF700...0xF8FF).contains($0.value) }.map(Character.init))))
+            }
+        }
+        return true
     }
 
     private var lastTitleUpdate = CACurrentMediaTime()
@@ -4537,8 +4651,9 @@ if !open, passthroughForVideo {
     /// Renderer-independent system mix; output is pinned to the headset.
     /// Polling notices unplug/reconnect and a manually changed Mac output.
     private func updateGameAudio() {
+        // A Quest app playing straight to the headset needs no capture (`QuestApps.launch`).
         systemGameAudio.setState(enabled: Settings.shared.gameSystemAudio,
-            gameActive: game?.isPresenting == true,
+            gameActive: game?.isPresenting == true && !QuestApps.shared.soundInHeadset,
             psvrConnected: onHeadset && headsetDisplayNow != nil && usb?.headset.linkState == .connected,
             volume: playerMuted ? 0 : Settings.shared.volume)
     }
@@ -4993,9 +5108,11 @@ extension AppDelegate {
 }
 
 /// A physical headset is an output surface. Controller UI is dispatched locally;
-/// it must never become the Mac's key/main window or hide its desktop cursor.
+/// it never becomes the Mac's main window or hides its desktop cursor, and it takes the
+/// keyboard only when a text field of Halliday's was chosen and the Mac's keyboard is to type
+/// there (`Settings.macKeyboardInHeadset`; `AppDelegate.takeKeyboard`): never by itself.
 final class HeadsetWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { Settings.shared.macKeyboardInHeadset }
     override var canBecomeMain: Bool { false }
 }
 
@@ -5009,8 +5126,11 @@ final class PreviewWindow: NSWindow {
     }
 }
 
+/// A line in Halliday's log: nothing while logs are off, and apps named by their pseudonyms
+/// while that is on (`LogPrivacy`).
 func log(_ s: String) {
-    print(s)
+    guard LogPrivacy.logsOn else { return }
+    print(LogPrivacy.redact(s))
     fflush(stdout)
 }
 

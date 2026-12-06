@@ -67,6 +67,14 @@ final class Settings {
         didSet { defaults.set(keyboardAuto, forKey: "keyboardAuto"); changed() }
     }
 
+    /// On the headset, the Mac's own keyboard types into Halliday: a text field chosen there
+    /// (the address bar, Notes, the launcher's search, a page of the browser) takes the Mac's
+    /// keys, Halliday becoming the active app for it. Off, the headset's window never takes
+    /// the keyboard and the Mac's keys stay with whatever app has them.
+    var macKeyboardInHeadset: Bool {
+        didSet { defaults.set(macKeyboardInHeadset, forKey: "macKeyboardInHeadset"); changed() }
+    }
+
     /// The place the user stands in (see Environments).
     var environment: String {
         didSet { defaults.set(environment, forKey: "environment"); changed() }
@@ -282,6 +290,7 @@ final class Settings {
         visionIdentity = defaults.object(forKey: "visionIdentity") as? Bool ?? !CommandLine.arguments.contains("--desktop-identity")
         homePage = defaults.string(forKey: "homePage") ?? ""
         keyboardAuto = defaults.bool(forKey: "keyboardAuto")
+        macKeyboardInHeadset = defaults.object(forKey: "macKeyboardInHeadset") as? Bool ?? true
         mode = defaults.string(forKey: "mode").flatMap(Mode.init(rawValue:)) ?? .seated
         let d = defaults.object(forKey: "panelDistance") as? Float ?? 1.4
         panelDistance = min(max(d, Self.panelDistanceRange.lowerBound), Self.panelDistanceRange.upperBound)

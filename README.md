@@ -49,16 +49,19 @@ protocol. GAV PSVR2 Player showed how to drive the headset well on macOS, and
 on its cameras. Halliday ports what it uses from these projects (see [Credits](#credits)) and
 builds the rest on top:
 
-- **Your Mac, around you.** Your apps as large floating windows, a browser made for VR, and a
-  player for 360° and 3D video, in a calm place of your choosing.
+- **Your Mac, around you.** A browser made for VR and a player for 360° and 3D video, in a calm
+  place of your choosing, and your Mac's own apps as floating windows (the least finished part:
+  see [Mac windows in VR](#mac-windows-in-vr)).
 - **The PS VR2 on macOS.** Sony supports the headset only on a PlayStation or a Windows PC. Like
   GAV PSVR2 Player, Halliday drives it from macOS through Sony's PC adapter, with no kernel
   extension and no root.
 - **Yours, and only yours.** No account, no store, no tracking. See [Privacy](#privacy).
-- **VR games on the Mac.** Windows VR games installed through GameHub run under Wine with
-  Halliday as their VR runtime, in place of SteamVR. Quest apps you own run natively on Apple
-  Silicon through [Klepton](https://github.com/shinyquagsire23/Klepton), with Halliday as their
-  OpenXR runtime.
+- **Quest apps on the Mac.** Install an app from its `.apk` and play it in the PS VR2, with the
+  Sense controllers as its hands. It runs natively on Apple Silicon, no emulator, through
+  [Klepton](https://github.com/shinyquagsire23/Klepton), with Halliday as its OpenXR runtime.
+  See [Quest apps](#quest-apps).
+- **Windows VR games on the Mac.** Games installed through GameHub or CrossOver run under Wine
+  with Halliday as their VR runtime, in place of SteamVR.
 
 ## What it does
 
@@ -67,8 +70,23 @@ builds the rest on top:
 Bring any app's windows into VR: up to eight, side by side in an arc or in layouts (Side by side,
 Focus, Grid), each with its menus, pop-ups and dialogs. Move them with the bar under each window,
 resize them from a corner, push them away or pull them closer. Click into one and the mouse and
-keyboard go to it, or point at it with a Sense controller. Windows go back exactly where they
+keyboard go to it, or point at it with a Sense controller. Choose a text field in the headset
+and type on the Mac's own keyboard (a switch in the companion turns that off). Windows go back exactly where they
 were when Halliday quits, even after a crash.
+
+> **Experimental.** This is the part of Halliday that works least well today. macOS has no way
+> of handing another app's window to a VR compositor, so Halliday moves the window onto a
+> display it makes and records it, and both have a cost:
+>
+> - **Performance.** A window whose picture keeps changing (a video, a page that scrolls or
+>   animates) is copied to the GPU many times a second, and the headset loses frames: the whole
+>   view stutters, not only that window. While any window is recorded, macOS also composites the
+>   headset's picture itself, which adds a delay to everything.
+> - **Bugs.** Windows don't always come in, move or resize as asked, menus and pop-ups can show
+>   in the wrong place or not at all, and apps in full screen or in another Space need a detour.
+>
+> For the web, Halliday's own browser doesn't go through any of this and is the better choice.
+> Use Mac windows for things that mostly stand still: text, a terminal, a document.
 
 <p align="center">
   <img src="docs/images/layouts.jpg" width="49%" alt="The Focus layout on the night terrace: a document large in front, a chart and a photo smaller above it">
@@ -86,7 +104,7 @@ player with **Watch in VR**.
 
 360°, 180°, fisheye and flat; 2D or 3D, side by side or top and bottom. Your videos are a wall of
 large pictures that come alive under the pointer, with how far you watched and what is left.
-Subtitles (from the file or an `.srt` beside it), audio tracks, HDR, MKV through ffmpeg, a seek
+Subtitles (from the file or an `.srt` beside it), audio tracks, HDR, MKV through ffmpeg, HEVC labelled `hev1`, a seek
 bar that previews the picture, a screen you can make larger or smaller and tilt, *Continue watching*, and the next video of the
 folder at the end. Videos made for passthrough (a green, blue or black backdrop, or a mask in the
 frame) can put the room behind the picture, with the backdrop found in the video by itself.
@@ -151,11 +169,44 @@ floor's height and the headset's brightness.
   <img src="docs/images/game-away.jpg" width="49%" alt="Halliday over a running game (here the synthetic stand-in game): the game's world dimmed and blurred behind, a bar with the volume, seated or room-scale, the floor, Back, Recenter and Quit">
 </p>
 
-**Quest apps** install from an `.apk` file (open it in Files, or drop it on the companion window)
-and appear in Games. They run through Klepton's runner on Halliday's own OpenXR runtime, with the
-Sense controllers as their hands, passthrough behind their scene, and the panel's full
-resolution. An app whose interface is a web page inside its package opens as that page in
-Halliday's browser, and starts its VR part from there.
+
+### Quest apps
+
+Apps made for Meta's Quest headsets run on the Mac, in the PS VR2. Nothing is emulated: a Quest
+and an Apple Silicon Mac share the same kind of processor, so the app's own code runs as it is,
+while [Klepton](https://github.com/shinyquagsire23/Klepton) answers what it asks of Android and
+Halliday's OpenXR runtime shows its frames and gives it the head and the hands.
+
+- **Install from a file.** Drop an `.apk` on the companion window, or open it in Files; it
+  appears in Games. A large app's data file (`.obb`) comes with it when it lies beside the APK,
+  or installs on its own the same way, and a `.zip` or `.xapk` holding both installs in one go.
+- **Vulkan and OpenGL ES.** Vulkan apps draw through MoltenVK and OpenGL ES apps through
+  ANGLE, both on Metal, at the panel's full resolution.
+- **The Sense controllers are the app's hands**, placed by the headset's cameras, with their
+  buttons, sticks and triggers as a Touch controller's.
+- **Type with the Mac's keyboard.** When an app opens the headset's keyboard for a text field
+  (a name, a code, a sign-in), type on the Mac's own keyboard, or paste with ⌘V. A keyboard an
+  app draws inside its own world is typed on with the controllers, as on a headset.
+- **Online, as on a headset.** An app can sign in to its own service and download its content;
+  a switch per app keeps one offline.
+- **Passthrough** behind an app's scene when it asks for it, and the app's sound in the
+  headset.
+- **Private.** Logs name an app only by a pseudonym ("Game 3"), and can be turned off.
+
+What doesn't work, so you know before you try:
+
+- **Anything that needs a Meta account or Meta's services:** store entitlement checks, friends,
+  avatars, cloud saves, in-app purchases. An app that refuses to start without them won't start.
+- **Hand tracking, eye and face tracking, body tracking,** and the room's scanned shape
+  (scene and spatial anchors): the PS VR2 path gives an app a head and two controllers.
+- **Some apps don't draw right, or don't start.** Each app leans on a different part of
+  Android and of the graphics drivers, and every app that works was a fix found on some app
+  before it. Most testing so far was on Unity apps; Unreal apps are less tried.
+
+Halliday has no store and installs only files you give it: use apps you own or that their
+makers give away. An app whose interface is a web page inside its package opens as that page in
+Halliday's browser, and starts its VR part from there; what one such app needs beyond that is
+an [extension](docs/extensions.md).
 
 ### Extensions
 
@@ -215,14 +266,15 @@ This is what the headset's panel receives:
 
 **Early development.** Halliday runs on a real PS VR2, tracked, at 120 Hz, with the lens
 correction right. The Sense controllers point, click and are seen by the headset's cameras.
-Mac windows, the browser and WebXR, the video player, the places, the built-in apps, Windows VR
-games and Quest apps all work today. It is young: expect rough edges. A signed and notarized build is on the
+The browser and WebXR, the video player, the places, the built-in apps, Windows VR games and
+Quest apps work today; Mac windows work too, with bugs and a cost in frames that make them the
+least finished part. It is young: expect rough edges. A signed and notarized build is on the
 [Releases](https://github.com/ThiagoTelho/halliday/releases) page, and it builds from source in
 a few minutes.
 
 Still open: controller tracking at the edges of the view and in fast movement, vibration in
-OpenVR games, Mac windows that cost the headset frames while their picture keeps changing, curved
-panels, and comfort tuning of sizes and distances.
+OpenVR games, Mac windows (their bugs, and the frames they cost the headset), Quest
+apps that need what only a Quest has, curved panels, and comfort tuning of sizes and distances.
 
 | Area | State |
 |---|---|
@@ -230,10 +282,11 @@ panels, and comfort tuning of sizes and distances.
 | Sense controllers: buttons, pointing | ✅ on the headset |
 | Sense controllers: position from the cameras | 🟡 live, being refined |
 | Passthrough | ✅ the bottom cameras' wide fisheyes |
-| Mac windows, browser, WebXR, video, built-in apps | ✅ |
+| Browser, WebXR, video, built-in apps | ✅ |
+| Mac windows | 🟡 experimental: buggy, and they cost the headset frames |
 | Windows VR games (OpenVR, under Wine through GameHub or CrossOver) | ✅ OpenGL and Direct3D 11 games |
 | Windows VR games (OpenXR) | 🟡 Direct3D 11 and 12, Vulkan; built with `make vr-modules`, not in the release yet |
-| Quest apps (OpenXR, through Klepton) | 🟡 working, young |
+| Quest apps (through Klepton) | 🟡 Vulkan and OpenGL ES apps, with data files and online; tried mostly on Unity apps; no Meta services, no hand tracking; not every app runs |
 | OpenXR for native Mac apps | 🟡 Metal and Vulkan sessions through the Khronos loader |
 
 ## How it works
@@ -298,7 +351,9 @@ what is kept where, what each macOS permission is for, and what other services c
 
 Everything Halliday needs is inside the app, including what runs Quest apps; nothing else to
 install. One optional extra: MKV videos play once [ffmpeg](https://ffmpeg.org) is on the Mac
-(`brew install ffmpeg`), as macOS can't read MKV itself.
+(`brew install ffmpeg`), as macOS can't read MKV itself; with it, a video whose picture macOS
+can't decode (AV1 on Macs before the M3, VP9) can also be converted once, when you choose to.
+HEVC labelled `hev1`, which macOS refuses, plays as it is.
 
 **Or build it from source** (optional), with Rust and the Xcode Command Line Tools:
 
