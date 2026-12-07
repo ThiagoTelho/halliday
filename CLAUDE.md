@@ -590,7 +590,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   the pose is for the middle row, and the gyro's rate carries each row from there, as GAV
   does; `--no-scanout` for without, `--scanout-scale F` another length or direction; only
   with the late latch). `--no-late-latch` draws a frame in one piece as before; `--drawables 2`
-  (halves the frame rate on the headset) is for experiments.
+  (it once halved the frame rate on the headset; no longer with the compositor, see `[gap]` below) is for experiments.
 - PR #18's game image and cadence (docs/game-image.md, game-cadence.md, automatic-half-rate.md,
   game-spacewarp.md, game-view-geometry.md): Settings → Game image (headset and companion's
   Sound and display): render scale 50 to 100 % (1:1 is 2016 × 2048 an eye), FSR 1 EASU and RCAS
@@ -915,7 +915,18 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   without a fade; `gpuNote`: panel uploads over 0.5 ms on the GPU); at most 12 a 5 s, then a
   count. With #18's compositor a late scene no longer loses a refresh (the one before is shown
   again, turned): "main thread late" now means the content stalled, and refreshes really lost
-  are the `[presenter]` line's `refreshGaps`; `drawn` is fed from the presenter's lens pass. The
+  are the `[presenter]` line's `refreshGaps`, each told by a `[gap]` line (2026-12-07,
+  `CompositorPresentationTelemetry.Gap`, at most 12 a 5 s): the last five presents, the late
+  one last, each with its pulse and scene, the time since the present before, and what it
+  spent from the pulse to asking for a drawable, waiting for it, encoding, in the GPU's queue,
+  on the GPU, and from its commit to being shown. Found with it, unworn on the headset: about
+  1 % of refreshes are lost in bursts of a fraction of a second (the catch a wearer sees now
+  and then), and in every one Halliday's own work was on time, done about 6 ms before its
+  refresh, the picture shown a refresh late all the same; the cause is not known (bursts came
+  with other programs busy on the GPU in some runs, but an animation on the Mac's own screen
+  brought none). `--drawables 2` holds 120 with the compositor and halves the delay from the
+  head's orientation to the eyes (12 ms for 25 to 28), with slightly more refreshes lost: not
+  worn yet, three stays the default; `drawn` is fed from the presenter's lens pass. The
   companion redraws every 2 s once the headset is off: hitches then on a 2 s grid are its own.
   (`[gpu-share]` logs an IOKit look over 2 ms.)
   Look there first for any stutter: a regular spacing between lines names a timer. Debug:

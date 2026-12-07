@@ -37,8 +37,11 @@ final class HeadsetView: NSView {
     }
 
     /// `--drawables N` (2 or 3, 3 by default): how many frames may wait to be shown. Every one
-    /// that waits is a refresh more between a frame's pose and the eyes; but with two the
-    /// headset ran at 60 frames a second, so it is for experiments only.
+    /// that waits is a refresh more between a frame's pose and the eyes. With two the headset
+    /// once ran at 60 frames a second; with the compositor it holds 120 (measured unworn on the
+    /// headset, 2026-12-07: the head's orientation taken 12 ms before a frame is seen where
+    /// three gave 25 to 28, with slightly more refreshes lost, 1.5 % for 1 %). Not worn yet,
+    /// so three stays the default.
     private static let drawableCount: Int = {
         let a = CommandLine.arguments
         guard let i = a.firstIndex(of: "--drawables"), i + 1 < a.count, let n = Int(a[i + 1]) else { return 3 }
