@@ -39,6 +39,32 @@
         precondition(!ControllerPointerPolicy.shouldParkCursor(locked: false,
             macWindowInteraction: false, inUnavailableDisplay: false))
 
+        // Issue #22: the headset's window lets clicks through, except while the Mac's mouse is
+        // locked to Halliday. Let through then, the first click of a mouse or trackpad landed
+        // on the desktop under the window and took the mouse out of VR.
+        precondition(!ControllerPointerPolicy.windowPassesClicks(headsetWindow: true,
+            macWindowInteraction: false, pointerLocked: true))
+        precondition(ControllerPointerPolicy.windowPassesClicks(headsetWindow: true,
+            macWindowInteraction: false, pointerLocked: false))
+        // The preview window takes clicks (the first captures the mouse), locked or not.
+        for locked in [false, true] {
+            precondition(!ControllerPointerPolicy.windowPassesClicks(headsetWindow: false,
+                macWindowInteraction: false, pointerLocked: locked))
+            // While a Mac window is in use the tap's events go to the real windows.
+            for headset in [false, true] {
+                precondition(ControllerPointerPolicy.windowPassesClicks(headsetWindow: headset,
+                    macWindowInteraction: true, pointerLocked: locked))
+            }
+        }
+        // A presenting game never has the lock (`allowsCapture`), so its window keeps its focus.
+        for physical in [false, true] {
+            for controllers in [false, true] {
+                let game = ControllerPointerPolicy(physicalHeadset: physical,
+                    realControllersAvailable: controllers, gamePresenting: true)
+                precondition(!game.allowsCapture(.automatic) && !game.allowsCapture(.explicitDesktopMouse))
+            }
+        }
+
         // A pending down canceled by entering the game must not create either
         // a late click or an unmatched cleanup up, even after returning Home.
         var queue = NativeMouseEventSequence()

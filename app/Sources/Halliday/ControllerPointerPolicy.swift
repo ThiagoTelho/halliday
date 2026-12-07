@@ -30,6 +30,18 @@ struct ControllerPointerPolicy {
         return allowsAutomaticReclaim ? .automatic : nil
     }
 
+    /// Whether Halliday's scene window lets clicks through to what is under it. The preview
+    /// window does while a Mac window is in use (the tap's redirected events land on the real
+    /// windows). The headset's window always does (a game's window keeps its focus, a
+    /// controller's ray needs no click), except while the Mac's mouse is locked to Halliday:
+    /// the locked cursor sits in the middle of the headset's display, and a click let through
+    /// there landed on the desktop under the window, another app became active and the lock was
+    /// gone, at the first click of a mouse or trackpad (issue #22).
+    static func windowPassesClicks(headsetWindow: Bool, macWindowInteraction: Bool,
+                                   pointerLocked: Bool) -> Bool {
+        macWindowInteraction || (headsetWindow && !pointerLocked)
+    }
+
     static func shouldParkCursor(locked: Bool, macWindowInteraction: Bool, inUnavailableDisplay: Bool,
                                  gamePresenting: Bool = false) -> Bool {
         !gamePresenting && !locked && !macWindowInteraction && inUnavailableDisplay

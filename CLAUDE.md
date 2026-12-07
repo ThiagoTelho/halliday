@@ -29,7 +29,7 @@ make            # build the Rust core (release) and build/Halliday.app
 make run        # build and run the app (ARGS="--replay FILE" etc.)
 make open       # build the .app, launch it through macOS (permissions belong to Halliday), tail its log; on the PS VR2 when it is connected, with hand tracking
 make smoke      # headless: --probe and --snapshot (no window, no permissions)
-make test       # cargo tests
+make test       # the app's tests (`make app-test`: every tools/test-*.sh, through tools/run-app-tests.sh) and the cargo tests
 make openxr       # Halliday's OpenXR runtime and its manifest in build/openxr/ (XR_RUNTIME_JSON=…)
 make openxr-check  # a client against the runtime through the real Khronos loader (reference/openxr-sdk)
 make openxr-metal-check  # a Metal OpenXR session drawing into Halliday (or halliday-probe game-host), which must run; FRAMES=n
@@ -38,7 +38,7 @@ make unzl         # OpenZL's unpacker for Quest apps' packed downloads (tools/un
 make vrclient   # Halliday's OpenVR runtime for Windows games (vrclient_x64.dll; rustup target add x86_64-pc-windows-msvc)
 make vr-modules  # the Windows OpenXR runtime (windows-openxr/, LLVM-MinGW + Vulkan headers: HALLIDAY_MINGW_BIN, VULKAN_SDK), its router and the native one; not part of `make` (without it: "The Halliday OpenXR module is not included in this build")
 make crossover-preview  # the app with those modules, under a development identity isolated from the updater (tools/package-crossover-preview.sh)
-make windows-openxr-check windows-bridge-check crossover-check compositor-check spacewarp-check system-game-audio-check  # PR #18's CPU-only suites (not in `make test`)
+make windows-openxr-check windows-bridge-check crossover-check compositor-check spacewarp-check system-game-audio-check  # PR #18's CPU-only suites, by area (their test-*.sh scripts also run in `make test`)
 make release    # build/release/Halliday.app: every Mach-O signed with this Mac's Developer ID, hardened, timestamped (tools/release.sh; the Quest runtime must be in the app)
 make dmg        # build/release/Halliday-<version>.dmg from it, signed (tools/make-dmg.sh)
 make notarize   # notarize and staple the app, make the DMG, notarize and staple it (tools/notarize.sh; keychain profile "halliday-notary", stored by the person releasing)
@@ -51,7 +51,7 @@ cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n 
 ```
 
 CI (`.github/workflows/ci.yml`, GitHub Actions, on every pull request and push to main): `make
-lint`, `make test`, `make` and `make smoke` on a macOS runner, and `tools/klepton-halliday.patch`
+lint`, `make`, `make test` and `make smoke` on a macOS runner, and `tools/klepton-halliday.patch`
 applied to the commit of Klepton's fork it is made against (`KLEPTON_REV` in the workflow: change
 it with the patch). It needs no secret and its token only reads. Rust is the version in
 `rust-toolchain.toml`, here and there. Still run `make lint test smoke` before committing.
@@ -499,7 +499,8 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   choice (4000×2040 screen → borderless fullscreen, else preview window), sources, keys.
 - Keys (`AppDelegate.handleKey`; R and walking are in `HeadsetView.keyDown`): A apps · M Mac windows ·
   B browser · O videos (⇧O the Mac's file dialog) · E files · N notes · K keyboard · / controls · T passthrough
-  (also the Fn button under the visor) · `,` quick
+  (also the Fn button under the visor, tapped; held 0.8 s it recenters, as R and PS do: `TapOrHold`,
+  the tap acted on at its release, since 2026-12-06, asked for in issue #22) · `,` quick
   settings · `.` settings · R held 0.8 s recenters (`recenterHold`; so does PS held on a Sense controller) · P desktop / headset view ·
   V watch the browser's video in VR · Space, ←/→ (also previous / next photo), F projection,
   G stereo, C subtitles, X close (video or photo) · L test card · D lens · 1/2/3 mouse / replay /
@@ -520,7 +521,12 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
 - `HeadsetView.swift`: CAMetalLayer view paced by `NSView.displayLink` on its own screen; on the
   headset by a CVDisplayLink for its display (the view's link ticked at 60 Hz there), in a
   borderless `HeadsetWindow`, with the mouse captured while Halliday is the active app and no
-  Sense controller is in use (Control twice frees it, onto the main display). The Mac's
+  Sense controller is in use (Control twice frees it, onto the main display). That window
+  passes clicks through (`ignoresMouseEvents`, since PR #18: a game's window keeps its focus)
+  except while the mouse is locked to Halliday (`AppDelegate.setPointerLock` sets it): the
+  locked cursor sits in the middle of the headset's display, and a click passed through there
+  landed on the desktop under the window, another app became active and the lock was gone, at
+  the first click of a mouse or trackpad (0.1.2 and 0.1.3; fixed 2026-12-06, issue #22). The Mac's
   keyboard on the headset (2026-12-03): since PR #18 that window could never be the key
   window and Halliday was never made active for it, so nothing typed on the Mac reached a
   text field chosen in the headset. With `Settings.macKeyboardInHeadset` (on by default; the
@@ -857,7 +863,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   desktop view, paced by that screen and looked around with the mouse, the headset's window
   stays with a black view, and back; what is open stays open, the interface is recentered a
   moment after each switch, and the desktop window's red button goes back to the headset
-  (debug `--desktop-mode A[-B]`: to the Mac's screen A seconds in, back at B).
+  (debug `--desktop-mode A[-B]`: to the Mac's screen A seconds in, back at B). A section's
+  title is in the window's clear title bar; the bar stays clear while the page is at its top, and once it is scrolled a strip of the
+  window's colour comes in under the title (`TitleBarBacking`, from the scroll view's own
+  offset; always there before macOS 15), so a scrolled page doesn't run through the title
+  (2026-12-07).
 - `SystemState.swift`: the Mac's thermal state, low power mode and Halliday's memory at the end of
   each `[stat]` line, a `[thermal]` line at each change; `scene=` and `lens=median/shortest` there
   are the two passes' own GPU times (the lens pass is fixed work: when it rises, the GPU got
@@ -903,7 +913,13 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   controllers, videos, in a game, keyboard), shown by `ControlsPanel` in VR (the launcher's
   Controls, the / key, `--app halliday:controls`; it opens on the topic for what is going on)
   and by the companion's Controls section. A mapping changed in `updateSense`, `handleKey` or
-  `HeadsetView.keyDown` is changed there in the same commit.
+  `HeadsetView.keyDown` is changed there in the same commit. A topic holds at most 11 entries
+  (the panel in VR has a fixed height; `tools/tests/test_companion_controls.py` checks it). The
+  companion's section opens with the headset and both controllers drawn (`HeadsetSchematic`,
+  `SenseSchematic`, their parts lettered and numbered), each with its legend beside it, or
+  under it in a narrow window (`ControlsPane.drawing`: a stack that takes the width left; as a
+  grid the legends ran out of the card). `halliday --companion-controls-snapshot OUT.png
+  [WIDTH]` draws the section offscreen (`make smoke` does): look at it after changing it.
 - `MainMenu.swift`: the menu bar (Edit menu, so ⌘C/⌘V work at all; for the browser ⌘N new window,
   ⌘T, ⇧⌘N, ⌘W, ⌘L, ⌘R, ⌘F find, ⌘D bookmark, ⌘Y history, ⌘= ⌘- ⌘0 zoom, ⌘[/⌘], ⌃Tab and ⇧⌘[/⇧⌘]
   for tabs; ⌃⌘F fills the screen; ⌘, settings).
@@ -1072,7 +1088,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   the arrow) at the pointer and hides the saber's ring (`Saber.hidesRing`); a drag follows the
   pointer onto other windows (`MouseOwner`: `lastDragPoint`, `dragOver`).
 - Passthrough (ROADMAP W11 E.4): `AppDelegate.togglePassthrough` / `updatePassthrough` (the Fn
-  button's edge, the bottom cameras' newest picture from `Headset.cameraImage`, kept by the
+  button's tap, `fnButton`; its hold recenters, the bottom cameras' newest picture from `Headset.cameraImage`, kept by the
   session only while it is on, and the cameras' frame at the exposure), `Renderer.setCameraPicture`
   (two R8 textures in turn, slot 53) and `see_through` in the scene shader, which replaces what
   is behind the panels (`SceneUniforms.seeFromWorld`, `seeParams`). The camera numbers are
@@ -1203,6 +1219,18 @@ Nap while running (`ProcessInfo.beginActivity`): its window on the Mac is often 
 
 ## Conventions
 
+- **Every bug fixed and every feature added comes with an automated test, in the same change**
+  (decided 2026-12-06), one that `make test` runs, so CI runs it on every pull request. For a
+  bug: write the test, see it fail on the old behaviour, then fix; the test says which issue it
+  guards. Put the decision where a test can reach it: Rust in `core/` (`cargo test`), or for the
+  app a pure Swift type, no AppKit, compiled with its tests by a script (`tools/test-NAME.sh`
+  with `tools/tests/NAMETests.swift`, as `ControllerPointerPolicy` is; a Python check of the
+  source may pin that the app really asks the tested type, `test_controller_pointer_wiring.py`).
+  `tools/run-app-tests.sh` runs every `tools/test-*.sh` there is, so a new script needs no
+  listing; it names the few not run and why (bring them back, never add to them). A test no
+  target runs is not a test: one failed unseen for days. What can only be seen on the headset
+  is said plainly ("not tried on the headset yet") beside the automated part, never instead of
+  it.
 - Protocol, tracking, math and timing code goes in Rust (`core/`). Apple framework code goes in Swift (`app/`).
 - When porting from Monado, GAV or PSVR2Toolkit, say so in the file header and keep THIRD-PARTY.md in step.
   Don't copy GPL code. Never add Sony binaries or firmware.

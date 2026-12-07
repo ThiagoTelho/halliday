@@ -455,8 +455,44 @@ private struct CompanionView: View {
                 .frame(maxWidth: 680, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .modifier(TitleBarBacking(page: section ?? .overview))
             .navigationTitle((section ?? .overview).rawValue)
         }
+    }
+}
+
+/// The page's title sits in the window's title bar, which is clear: a page scrolled under it
+/// ran through the title. As in the Mac's own apps, the bar is clear while the page is at its
+/// top, and once the page is scrolled a strip of the window's own colour comes in under the
+/// title, with a hairline where the page goes under it. Before macOS 15, which can't tell a
+/// page how far it is scrolled, the strip is always there.
+private struct TitleBarBacking: ViewModifier {
+    let page: Section
+    @State private var scrolled = false
+
+    /// The strip shows from the first points of scroll (`offset`: how far the page's top is
+    /// above its resting place; negative while it bounces at the top).
+    static func shows(offset: CGFloat) -> Bool { offset > 2 }
+
+    func body(content: Content) -> some View {
+        Group {
+            if #available(macOS 15, *) {
+                content.onScrollGeometryChange(for: Bool.self) {
+                    Self.shows(offset: $0.contentOffset.y + $0.contentInsets.top)
+                } action: { _, now in scrolled = now }
+            } else {
+                content.onAppear { scrolled = true }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Divider().opacity(0.6)
+                .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: .top)
+                .opacity(scrolled ? 1 : 0)
+                .animation(.easeOut(duration: 0.18), value: scrolled)
+                .allowsHitTesting(false)
+        }
+        // Another section starts at its top.
+        .onChange(of: page) { if #available(macOS 15, *) { scrolled = false } }
     }
 }
 
@@ -466,6 +502,13 @@ extension CompanionSnapshot {
         let model = CompanionModel()
         render(CompanionView(model: model, initialSection: .tracking), to: path,
                size: CGSize(width: 1060, height: 1000))
+    }
+
+    /// The Controls section (`--companion-controls-snapshot OUT.png [WIDTH]`): the drawings, their
+    /// legends and the guide, which list nothing of the Mac they are drawn on.
+    static func controls(to path: String, width: CGFloat = 1060) {
+        render(CompanionView(model: CompanionModel(), initialSection: .controls), to: path,
+               size: CGSize(width: width, height: 2300))
     }
 
     static func gameImage(to path: String) {
@@ -1129,37 +1172,39 @@ private struct FrameChart: View {
 private struct ControlsPane: View {
     var body: some View {
         CompanionCard(title: "\(Headsets.current.shortName) and its controllers") {
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HeadsetSchematic().frame(width: 300, height: 170)
-                    legend([("A", "Cameras", "track the head and see the controllers; the bottom pair is passthrough"),
-                            ("B", "Lens dial, on top", "the distance between the lenses (Halliday reads it)"),
-                            ("C", "Fn, underneath", "passthrough, and back"),
-                            ("D", "Power, underneath", "on and off"),
-                            ("E", "Cable", "to Sony's PC adapter")])
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 4) {
-                        SenseSchematic(mirrored: true).frame(width: 150, height: 170)
-                        SenseSchematic().frame(width: 150, height: 170)
-                    }
-                    legend([("1", "Trigger", "click; hold to drag"), ("2", "Grip (L1 · R1)", "secondary click"), ("3", "Stick", "scroll"),
-                            ("4", "PS", "hold: recenter · in games, tap: Halliday"), ("5", "Square · Cross", "a video's bar, hide or show"),
-                            ("6", "Triangle · Circle", "in games: Y / B"), ("7", "Create · Options", "game menu (in games)")])
+            // A drawing with its legend beside it (under it in a narrow window), the headset's
+            // then the controllers'. The legends are rows in a stack that takes the width
+            // left: in a grid beside the drawings their wrapped lines were not counted, and
+            // they ran out of the card.
+            drawing(legend: [("A", "Cameras", "track the head and see the controllers; the bottom pair is passthrough"),
+                             ("B", "Lens dial, on top", "the distance between the lenses"),
+                             ("C", "Fn, underneath", "tap: passthrough · hold: recenter"),
+                             ("D", "Power, underneath", "on and off"),
+                             ("E", "Cable", "to Sony's PC adapter")]) {
+                HeadsetSchematic().frame(width: 290, height: 164)
+            }
+            Divider().opacity(0.5)
+            drawing(legend: [("1", "Trigger", "click; hold to drag"), ("2", "Grip (L1 · R1)", "secondary click"), ("3", "Stick", "scroll"),
+                             ("4", "PS", "hold: recenter · in a game, tap: Halliday's menu"),
+                             ("5", "Square · Cross", "a video's bar, hide or show · in a game: X / A"),
+                             ("6", "Triangle · Circle", "in a game: Y / B"), ("7", "Create · Options", "in a game: its system button")]) {
+                HStack(spacing: 0) {
+                    SenseSchematic(mirrored: true).frame(width: 145, height: 164)
+                    SenseSchematic().frame(width: 145, height: 164)
                 }
             }
             Text("Drawn for orientation, not to scale.").font(.caption).foregroundStyle(.secondary)
         }
         ForEach(ControlsGuide.topics, id: \.id) { topic in
             CompanionCard(title: topic.name) {
-                Text(topic.note).font(.callout).foregroundStyle(.secondary)
+                Text(topic.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     ForEach(topic.entries, id: \.input) { entry in
                         GridRow {
                             Text(entry.input).font(.callout.weight(.semibold))
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
-                            Text(entry.does)
+                            Text(entry.does).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -1168,16 +1213,34 @@ private struct ControlsPane: View {
         Text("The same list is in the headset: Apps, then Controls, or the / key.").font(.callout).foregroundStyle(.secondary)
     }
 
+    /// Side by side while the legend keeps a readable width, else the legend under the drawing.
+    private func drawing<D: View>(legend rows: [(String, String, String)], @ViewBuilder _ picture: () -> D) -> some View {
+        let picture = picture()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 22) {
+                picture
+                legend(rows).frame(minWidth: 250, idealWidth: 250, maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .center, spacing: 14) {
+                picture
+                legend(rows)
+            }
+        }
+    }
+
     private func legend(_ rows: [(String, String, String)]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             ForEach(rows, id: \.0) { r in
-                GridRow {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(r.0).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 0.05, green: 0.08, blue: 0.14))
                         .frame(width: 20, height: 20).background(companionAccent, in: Circle())
-                    (Text(r.1).bold() + Text(": " + r.2)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    (Text(r.1).bold() + Text(": " + r.2)).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

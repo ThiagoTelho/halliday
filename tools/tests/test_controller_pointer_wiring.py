@@ -31,8 +31,16 @@ assert 'force && on' in body(app, 'private func setPointerLock('), 'unlocking an
 assert '!controllerPointerPolicy.gamePresenting' in body(app, 'private func setPointerLock(')
 assert 'gamePresenting: game?.isPresenting == true' in body(app, 'private func keepCursorOffVirtualDisplay()')
 physical = app[app.index('final class HeadsetWindow:'):app.index('final class PreviewWindow:')]
-assert 'canBecomeKey: Bool { false }' in physical and 'canBecomeMain: Bool { false }' in physical
-assert 'owned || window is HeadsetWindow' in body(app, 'func mouseOwnershipChanged(')
+# The headset's window takes the Mac's keys only by the user's setting, and is never main.
+assert 'canBecomeKey: Bool { Settings.shared.macKeyboardInHeadset }' in physical
+assert 'canBecomeMain: Bool { false }' in physical
+# Issue #22: whether a scene window lets clicks through is the tested policy's answer, at
+# both places that set it, and the lock itself sets it on the headset's window.
+lock = body(app, 'private func setPointerLock(')
+assert 'view.window as? HeadsetWindow' in lock
+assert 'ControllerPointerPolicy.windowPassesClicks(' in lock and 'pointerLocked: on' in lock
+assert 'ControllerPointerPolicy.windowPassesClicks(' in body(app, 'func mouseOwnershipChanged(')
+assert app.count('ignoresMouseEvents = ControllerPointerPolicy.windowPassesClicks(') == 2
 for name in ['func controllerMoved()', 'func controllerRelease(', 'func controllerScroll(']:
     source = body(owner, name)
     assert source.index('mayPostControllerEvents') < source.index('CGEvent(')

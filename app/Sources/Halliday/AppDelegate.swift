@@ -1033,6 +1033,11 @@ if !open, passthroughForVideo {
         guard (force && on) || on != pointerLocked, let view else { return }
         pointerLocked = on
         view.hidesDesktopCursor = on
+        // The headset's window takes clicks only while the mouse is locked to Halliday (issue #22).
+        if let headset = view.window as? HeadsetWindow {
+            headset.ignoresMouseEvents = ControllerPointerPolicy.windowPassesClicks(
+                headsetWindow: true, macWindowInteraction: mouseOwner.isOn, pointerLocked: on)
+        }
         if on {
             if let center = view.globalCenter {
                 view.skipNextDelta = true
@@ -1691,7 +1696,9 @@ if !open, passthroughForVideo {
     /// The bottom pair's picture: 1280 × 640 bytes, or mode 0x10's two fisheyes in BC4 (1 MB).
     private var passthroughBuffer = [UInt8](repeating: 0, count: 1024 * 2032 / 2)
     private var passthroughCounter = -1
-    private var fnButtonDown = false
+    /// The headset's Fn button: tapped, passthrough; held as long as R or PS, a recenter.
+    private var fnButton = TapOrHold(holdSeconds: AppDelegate.recenterHoldSeconds)
+    private var fnRing = false
 
     func togglePassthrough() {
         guard usb?.headset != nil else {
@@ -1725,9 +1732,18 @@ if !open, passthroughForVideo {
         updateBrightness()
         guard let renderer else { return }
         if let headset = usb?.headset, headset.linkState == .connected {
-            let down = headset.status?.functionButton == true
-            if down, !fnButtonDown { togglePassthrough() }
-            fnButtonDown = down
+            let now = CACurrentMediaTime()
+            switch fnButton.update(down: headset.status?.functionButton == true, now: now) {
+            case .tap: togglePassthrough()
+            case .hold: recenterUI()
+            case nil: break
+            }
+            // The recenter ring, as for R and PS (theirs is `updateRecenterHold`'s while they are held).
+            let filling = fnButton.progress(now: now)
+            if recenterHoldStart == nil, filling > 0 || fnRing {
+                renderer.recenterProgress = Float(filling)
+                fnRing = filling > 0
+            }
             if passthrough, let image = headset.cameraImage(into: &passthroughBuffer, have: passthroughCounter),
                image.exposureHostNs != 0, let head = headset.predict(atHostNs: image.exposureHostNs) {
                 passthroughCounter = image.counter
@@ -1738,8 +1754,11 @@ if !open, passthroughForVideo {
                 let cameraFromHead = simd_float3x3(rows: [SIMD3(1, 0, 0), SIMD3(0, -c, s), SIMD3(0, -s, -c)])
                 renderer.seeFromWorld = cameraFromHead * simd_float3x3(head.orientation.inverse)
             }
-        } else if passthrough {
-            passthrough = false
+        } else {
+            // No headset to read: a press of Fn under way does nothing.
+            fnButton.cancel()
+            if fnRing { renderer.recenterProgress = 0; fnRing = false }
+            if passthrough { passthrough = false }
         }
         // Eased in and out (a fifth of a second); the picture is dropped once it is out.
         let target: Float = passthrough && passthroughCounter >= 0 ? 1 : 0
@@ -5058,7 +5077,8 @@ if !open, passthroughForVideo {
     func mouseOwnershipChanged(_ owned: Bool) {
         // While Halliday owns the mouse, the preview window lets clicks through to the windows
         // behind it (the redirected events land on the real windows' positions).
-        window?.ignoresMouseEvents = owned || window is HeadsetWindow
+        window?.ignoresMouseEvents = ControllerPointerPolicy.windowPassesClicks(
+            headsetWindow: window is HeadsetWindow, macWindowInteraction: owned, pointerLocked: pointerLocked)
         view?.pointerFromTap = owned
         // The tap positions the real cursor itself while a window is in use.
         if owned { setPointerLock(false) }
