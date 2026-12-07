@@ -93,6 +93,20 @@
         queue.posted(.left, isDown: false)
         precondition(queue.end() == [.right])
         precondition(queue.end().isEmpty)
+        // Worn session, 2026-12-07: on the headset with Sense controllers connected, a click
+        // of the mouse on empty space after using the browser sent the cursor to the Mac's
+        // desktop and no key reached Halliday again. Ended by the person's own mouse or
+        // keyboard, a window's interaction gives both back to Halliday, as the mouse's own.
+        let held = ControllerPointerPolicy(physicalHeadset: true, realControllersAvailable: true, gamePresenting: false)
+        precondition(held.reclaim(after: .desktopInput) == .explicitDesktopMouse)
+        precondition(held.allowsCapture(held.reclaim(after: .desktopInput)!))
+        precondition(held.reclaim(after: .other) == nil, "nothing takes the mouse from held controllers unasked")
+        let bare = ControllerPointerPolicy(physicalHeadset: true, realControllersAvailable: false, gamePresenting: false)
+        precondition(bare.reclaim(after: .other) == .automatic)
+        for physical in [false, true] { for controllers in [false, true] {
+            let playing = ControllerPointerPolicy(physicalHeadset: physical, realControllersAvailable: controllers, gamePresenting: true)
+            precondition(playing.reclaim(after: .desktopInput) == nil && playing.reclaim(after: .other) == nil)
+        } }
         print("PASS: game/dashboard block OS capture, activation and cursor parking in all 8 contexts; pending native events cancel by epoch; only delivered downs receive one balanced cleanup release; Home/explicit desktop fallback remains available")
     }
 }

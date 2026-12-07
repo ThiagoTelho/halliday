@@ -77,3 +77,12 @@ assert tick.index('c.axes.2.0 = input.grip') < tick.index('halliday_bridge_publi
 assert 'inputRearm[hand].setFocused(!shown)' in body(bridge, 'func setDashboard(')
 assert bridge.count('inputRearm = [GameControllerInputRearm(), GameControllerInputRearm()]') == 2
 print('PASS: central per-hand rearm filters assembled real/emulated controls before independent publication, follows dashboard focus, and resets for the next producer')
+# Worn session, 2026-12-07: the end of a window's interaction asks the tested policy whether
+# Halliday takes the mouse and keyboard back, and the tap says when the person ended it.
+changed = body(app, 'func mouseOwnershipChanged(')
+assert 'controllerPointerPolicy.reclaim(after: byDesktopInput ? .desktopInput : .other)' in changed
+assert 'setPointerLock(true, intent: intent)' in changed
+left = body(owner, 'private func leave(reason: String)')
+for reason in ['click on empty space', 'Control twice', 'Option+Esc']:
+    assert '"%s"' % reason in left and 'leave(reason: "%s")' % reason in owner
+assert 'mouseOwnershipChanged(false, byDesktopInput: byDesktopInput)' in left

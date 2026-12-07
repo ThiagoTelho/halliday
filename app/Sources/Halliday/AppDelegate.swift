@@ -355,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
             focusWasEngaged = false
             pendingExplicitDesktopCapture = false
             setPointerLock(false)
-            if wasOwned { mouseOwnershipChanged(false) }
+            if wasOwned { mouseOwnershipChanged(false, byDesktopInput: false) }
         }
     }
 
@@ -2187,7 +2187,7 @@ if !open, passthroughForVideo {
     private func takeKeyboard() {
         if mouseOwner.isOn {
             mouseOwner.stop(reason: "typing in Halliday")
-            mouseOwnershipChanged(false)
+            mouseOwnershipChanged(false, byDesktopInput: false)
         }
         // Typing is an explicit keyboard request; it does not capture the OS
         // mouse when a controller operates the VR field.
@@ -3483,7 +3483,7 @@ if !open, passthroughForVideo {
             if started, let b { self?.currentBrowser = b.window.windowNumber }
             guard let self, started, mouseOwner.isOn else { return }
             mouseOwner.stop(reason: "page entered VR")
-            mouseOwnershipChanged(false)
+            mouseOwnershipChanged(false, byDesktopInput: false)
         }
         // "Watch in VR": the page's video moves to the native player, with the page's session.
         b.onWatchInVR = { [weak self, weak b] video in
@@ -3506,7 +3506,7 @@ if !open, passthroughForVideo {
             // The address bar is typed in Halliday: leave the page and take the keyboard.
             if mouseOwner.isOn {
                 mouseOwner.stop(reason: "address bar")
-                mouseOwnershipChanged(false)
+                mouseOwnershipChanged(false, byDesktopInput: false)
             } else {
                 activateSceneApplication()
                 raiseSceneWindowForDesktopInput()
@@ -3598,7 +3598,7 @@ if !open, passthroughForVideo {
         // misses them must not fall through to a captured Mac window.
         guard controllerPointerPolicy.allowsNativeControllerEvents else { return false }
         guard let wm = windowManager, wm.checkInputPermission(), mouseOwner.start() else { return true }
-        mouseOwnershipChanged(true)
+        mouseOwnershipChanged(true, byDesktopInput: false)
         mouseOwner.press(hit, rightButton: rightButton)
         windowManager?.inUse = hit.window.windowID
         return true
@@ -5185,7 +5185,7 @@ if !open, passthroughForVideo {
         return true
     }
 
-    func mouseOwnershipChanged(_ owned: Bool) {
+    func mouseOwnershipChanged(_ owned: Bool, byDesktopInput: Bool) {
         // While Halliday owns the mouse, the preview window lets clicks through to the windows
         // behind it (the redirected events land on the real windows' positions).
         window?.ignoresMouseEvents = ControllerPointerPolicy.windowPassesClicks(
@@ -5194,7 +5194,7 @@ if !open, passthroughForVideo {
         // The tap positions the real cursor itself while a window is in use.
         if owned { setPointerLock(false) }
         if !owned {
-            guard controllerPointerPolicy.allowsAutomaticReclaim else {
+            guard let intent = controllerPointerPolicy.reclaim(after: byDesktopInput ? .desktopInput : .other) else {
                 pointerEngaged = false
                 focusWasEngaged = false
                 setPointerLock(false)
@@ -5206,7 +5206,7 @@ if !open, passthroughForVideo {
             raiseSceneWindowForDesktopInput()
             window?.makeFirstResponder(view)
             pointerEngaged = true
-            setPointerLock(true)
+            setPointerLock(true, intent: intent)
         }
         updateTitle()
     }

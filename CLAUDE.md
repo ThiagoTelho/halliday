@@ -538,7 +538,12 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   launcher's search) activates Halliday and makes the window key; a press on one of
   Halliday's own browser windows already in front gives that window the keys
   (`MouseOwner.takeKeys`: `press` raised a window only when another covered it). Never by
-  itself: only a chosen field takes the Mac's keys. Not tried on the headset yet. `Pacer` measures when frames are
+  itself: only a chosen field takes the Mac's keys. Worn 2026-12-07: the letters arrive. A Mac window's
+  interaction ended by the person's own mouse or keyboard (a click on empty space, Control
+  twice, Option+Esc) gives the mouse and the keyboard back to Halliday whatever controllers
+  are connected (`ControllerPointerPolicy.reclaim`, asked by `mouseOwnershipChanged`): with
+  Sense controllers connected it gave both up, the cursor on the Mac's desktop and no key
+  reaching Halliday (found worn that day; the fix not yet worn). `Pacer` measures when frames are
   really shown (`addPresentedHandler`; the log's `600 frames shown` line) and the pose is predicted
   that far, plus `--lookahead MS` (0 by default since 2026-11-15: the 6 ms found by eye at the first
   session predicted past the frame's moment once the late latch was in; `[` and `]` change it
