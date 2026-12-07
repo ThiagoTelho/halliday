@@ -495,42 +495,102 @@ struct SenseSchematic: View {
     }
 }
 
-/// The headset from the front, parts marked A to E as the legend: A cameras, B lens dial,
-/// C Fn, D power, E cable. `compact`: the outline only, for a card.
+/// The headset from the front, drawn as the controllers are (filled shapes, an outline, a
+/// marker with a leader to each part), parts lettered as the legend: A cameras, B lens dial,
+/// C Fn, D power, E cable. The halo band arches behind the visor, whose four cameras sit at its
+/// corners; the dial is on the visor's top, Fn and power under it. What Halliday uses (Fn) is
+/// in the accent colour, as the controllers' trigger and grip are. `compact`: the outline only,
+/// for a card.
 struct HeadsetSchematic: View {
     var compact = false
 
     var body: some View {
         Canvas { ctx, size in
             let k = min(size.width / 640, size.height / 360)
-            let t = CGAffineTransform(scaleX: k, y: k).translatedBy(x: (size.width / k - 640) / 2, y: 0)
+            let t = CGAffineTransform(translationX: (size.width - 640 * k) / 2, y: (size.height - 360 * k) / 2).scaledBy(x: k, y: k)
             let line = Color(red: 0.95, green: 0.95, blue: 0.97), dim = Color(red: 0.62, green: 0.64, blue: 0.70)
-            var band = Path()
-            band.move(to: CGPoint(x: 86, y: 196))
-            band.addCurve(to: CGPoint(x: 554, y: 196), control1: CGPoint(x: 70, y: 70), control2: CGPoint(x: 570, y: 70))
-            ctx.stroke(band.applying(t), with: .color(.white.opacity(0.10)), style: StrokeStyle(lineWidth: 30 * k, lineCap: .round))
-            ctx.stroke(band.applying(t), with: .color(dim), style: StrokeStyle(lineWidth: (compact ? 6 : 2) * k, lineCap: .round))
-            let visor = Path(roundedRect: CGRect(x: 130, y: 138, width: 380, height: 170), cornerRadius: 72).applying(t)
-            ctx.fill(visor, with: .color(.white.opacity(0.06)))
+            let plastic = Color(red: 0.30, green: 0.31, blue: 0.35), black = Color(red: 0.10, green: 0.11, blue: 0.14)
+            func p(_ build: (inout Path) -> Void) -> Path { var path = Path(); build(&path); return path.applying(t) }
+
+            // The cable, from the band's back on the wearer's left.
+            let cable = p {
+                $0.move(to: CGPoint(x: 96, y: 214))
+                $0.addCurve(to: CGPoint(x: 74, y: 350), control1: CGPoint(x: 60, y: 250), control2: CGPoint(x: 92, y: 300))
+            }
+            if !compact { ctx.stroke(cable, with: .color(dim), style: StrokeStyle(lineWidth: 5 * k, lineCap: .round)) }
+
+            // The halo band: a wide arch of white plastic behind the visor.
+            var arch = Path()
+            arch.move(to: CGPoint(x: 92, y: 212))
+            arch.addCurve(to: CGPoint(x: 548, y: 212), control1: CGPoint(x: 66, y: 44), control2: CGPoint(x: 574, y: 44))
+            let band = arch.strokedPath(StrokeStyle(lineWidth: 38, lineCap: .round)).applying(t)
+            ctx.fill(band, with: .color(compact ? .white.opacity(0.10) : plastic))
+            ctx.stroke(band, with: .color(compact ? dim : line), lineWidth: (compact ? 5 : 2) * k)
+
+            // The lens dial on top and the two buttons underneath peek out from behind the visor.
+            if !compact {
+                let dial = Path(roundedRect: CGRect(x: 396, y: 122, width: 60, height: 38), cornerRadius: 9).applying(t)
+                ctx.fill(dial, with: .color(plastic)); ctx.stroke(dial, with: .color(line), lineWidth: 2 * k)
+                for x in [412.0, 426, 440] {
+                    ctx.stroke(p { $0.move(to: CGPoint(x: x, y: 127)); $0.addLine(to: CGPoint(x: x, y: 137)) }, with: .color(dim), lineWidth: 1.5 * k)
+                }
+                ctx.fill(Path(roundedRect: CGRect(x: 220, y: 286, width: 48, height: 34), cornerRadius: 9).applying(t), with: .color(companionAccent))
+                let power = Path(roundedRect: CGRect(x: 382, y: 286, width: 34, height: 34), cornerRadius: 9).applying(t)
+                ctx.fill(power, with: .color(plastic)); ctx.stroke(power, with: .color(line), lineWidth: 2 * k)
+            }
+
+            // The visor: wide and rounded, narrower below, with room for the nose.
+            let visor = p {
+                $0.move(to: CGPoint(x: 176, y: 150))
+                $0.addCurve(to: CGPoint(x: 464, y: 150), control1: CGPoint(x: 260, y: 138), control2: CGPoint(x: 380, y: 138))
+                $0.addCurve(to: CGPoint(x: 522, y: 214), control1: CGPoint(x: 506, y: 152), control2: CGPoint(x: 526, y: 176))
+                $0.addCurve(to: CGPoint(x: 438, y: 300), control1: CGPoint(x: 518, y: 264), control2: CGPoint(x: 486, y: 298))
+                $0.addLine(to: CGPoint(x: 366, y: 300))
+                $0.addCurve(to: CGPoint(x: 320, y: 270), control1: CGPoint(x: 346, y: 300), control2: CGPoint(x: 340, y: 270))
+                $0.addCurve(to: CGPoint(x: 274, y: 300), control1: CGPoint(x: 300, y: 270), control2: CGPoint(x: 294, y: 300))
+                $0.addLine(to: CGPoint(x: 202, y: 300))
+                $0.addCurve(to: CGPoint(x: 118, y: 214), control1: CGPoint(x: 154, y: 298), control2: CGPoint(x: 122, y: 264))
+                $0.addCurve(to: CGPoint(x: 176, y: 150), control1: CGPoint(x: 114, y: 176), control2: CGPoint(x: 134, y: 152))
+                $0.closeSubpath()
+            }
+            ctx.fill(visor, with: .color(compact ? .white.opacity(0.06) : black))
             ctx.stroke(visor, with: .color(line), lineWidth: (compact ? 8 : 2.5) * k)
-            for (x, y) in [(182.0, 176.0), (458.0, 176.0), (196.0, 276.0), (444.0, 276.0)] {
-                let cam = Path(ellipseIn: CGRect(x: x - 7, y: y - 7, width: 14, height: 14)).applying(t)
-                if compact { ctx.fill(cam, with: .color(line)) } else { ctx.stroke(cam, with: .color(line), lineWidth: 2 * k) }
+            if !compact {
+                // The front plate's edge, and its light along the top.
+                let plate = p {
+                    $0.move(to: CGPoint(x: 190, y: 170))
+                    $0.addCurve(to: CGPoint(x: 450, y: 170), control1: CGPoint(x: 270, y: 160), control2: CGPoint(x: 370, y: 160))
+                }
+                ctx.stroke(plate, with: .color(dim.opacity(0.5)), style: StrokeStyle(lineWidth: 1.6 * k, lineCap: .round))
+            }
+            // The four tracking cameras, at the visor's corners.
+            for c in [CGPoint(x: 186, y: 196), CGPoint(x: 454, y: 196), CGPoint(x: 206, y: 268), CGPoint(x: 434, y: 268)] {
+                let cam = Path(ellipseIn: CGRect(x: c.x - 10, y: c.y - 10, width: 20, height: 20)).applying(t)
+                if compact { ctx.fill(cam, with: .color(line)); continue }
+                ctx.fill(cam, with: .color(.white.opacity(0.14)))
+                ctx.stroke(cam, with: .color(line), lineWidth: 2 * k)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)).applying(t), with: .color(dim))
             }
             guard !compact else { return }
-            ctx.stroke(Path(roundedRect: CGRect(x: 392, y: 128, width: 62, height: 14), cornerRadius: 7).applying(t), with: .color(line), lineWidth: 2 * k)
-            ctx.stroke(Path(roundedRect: CGRect(x: 236, y: 304, width: 34, height: 12), cornerRadius: 6).applying(t), with: .color(line), lineWidth: 2 * k)
-            ctx.stroke(Path(roundedRect: CGRect(x: 292, y: 304, width: 22, height: 12), cornerRadius: 6).applying(t), with: .color(line), lineWidth: 2 * k)
-            var cable = Path()
-            cable.move(to: CGPoint(x: 130, y: 250))
-            cable.addCurve(to: CGPoint(x: 104, y: 352), control1: CGPoint(x: 96, y: 280), control2: CGPoint(x: 92, y: 320))
-            ctx.stroke(cable.applying(t), with: .color(dim), style: StrokeStyle(lineWidth: 4 * k, lineCap: .round))
-            for (letter, c) in [("A", CGPoint(x: 530, y: 112)), ("B", CGPoint(x: 423, y: 84)), ("C", CGPoint(x: 230, y: 346)), ("D", CGPoint(x: 324, y: 346)), ("E", CGPoint(x: 52, y: 330))] {
-                let p = c.applying(t)
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 13 * k, y: p.y - 13 * k, width: 26 * k, height: 26 * k)), with: .color(companionAccent))
-                ctx.draw(Text(letter).font(.system(size: 13 * k, weight: .bold)).foregroundColor(Color(red: 0.05, green: 0.08, blue: 0.14)), at: p)
+
+            // Markers with a leader to their part; never smaller than can be read.
+            let r = max(13 * k, 9)
+            let parts: [(String, CGPoint, CGPoint)] = [
+                ("A", CGPoint(x: 462, y: 190), CGPoint(x: 600, y: 196)),
+                ("B", CGPoint(x: 426, y: 124), CGPoint(x: 356, y: 24)),
+                ("C", CGPoint(x: 244, y: 312), CGPoint(x: 204, y: 344)),
+                ("D", CGPoint(x: 399, y: 312), CGPoint(x: 440, y: 344)),
+                ("E", CGPoint(x: 78, y: 300), CGPoint(x: 30, y: 300)),
+            ]
+            for (letter, part, label) in parts {
+                let a = part.applying(t), c = label.applying(t)
+                var leader = Path(); leader.move(to: a); leader.addLine(to: c)
+                ctx.stroke(leader, with: .color(companionAccent.opacity(0.7)), lineWidth: 1.2)
+                ctx.fill(Path(ellipseIn: CGRect(x: a.x - 2.5, y: a.y - 2.5, width: 5, height: 5)), with: .color(companionAccent))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(companionAccent))
+                ctx.draw(Text(letter).font(.system(size: r * 1.05, weight: .bold)).foregroundColor(Color(red: 0.05, green: 0.08, blue: 0.14)), at: c)
             }
         }
-        .accessibilityLabel("The headset from the front")
+        .accessibilityLabel("The headset from the front, its parts lettered")
     }
 }

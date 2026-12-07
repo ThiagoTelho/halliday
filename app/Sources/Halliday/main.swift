@@ -46,6 +46,15 @@ if let i = arguments.firstIndex(of: "--release-notes-snapshot"), i + 2 < argumen
     }
     exit(0)
 }
+if let i = arguments.firstIndex(of: "--companion-controls-snapshot"), i + 1 < arguments.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let width = i + 2 < arguments.count ? Double(arguments[i + 2]) : nil
+        CompanionSnapshot.controls(to: arguments[i + 1], width: CGFloat(width ?? 1060))
+    }
+    exit(0)
+}
 if let i = arguments.firstIndex(of: "--native-openxr-ui-snapshot"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared

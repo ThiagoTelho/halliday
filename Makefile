@@ -119,6 +119,8 @@ smoke: $(BUILD)/halliday
 	$(BUILD)/halliday --probe
 	$(BUILD)/halliday --snapshot $(BUILD)/snapshot.png
 	test -s $(BUILD)/snapshot.png
+	$(BUILD)/halliday --companion-controls-snapshot $(BUILD)/controls.png
+	test -s $(BUILD)/controls.png
 
 # The OpenXR runtime (spike, ROADMAP W8): the library and its manifest side by side in
 # build/openxr/. An OpenXR application finds it with XR_RUNTIME_JSON=build/openxr/halliday_openxr.json.
@@ -218,8 +220,13 @@ openxr-metal-check: openxr
 		-I$(XRSDK)/src/loader -framework Metal -framework Foundation
 	$(BUILD)/openxr/openxr-metal-check $(CURDIR)/$(BUILD)/openxr/libhalliday_openxr.dylib $(or $(FRAMES),120)
 
-test:
+test: app-test
 	$(REMAP) cargo test --manifest-path core/Cargo.toml
+
+# The app's own tests: every tools/test-*.sh (tools/run-app-tests.sh says which are not run, and why).
+.PHONY: app-test
+app-test:
+	tools/run-app-tests.sh
 
 # CrossOver integration and the separate Windows OpenXR preview. All fixture tests are
 # hardware-independent; Wine smoke tests use disposable bottles and are invoked separately.

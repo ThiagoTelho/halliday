@@ -46,12 +46,13 @@ jobs:
       - name: Lint
         run: make lint
 
-      - name: Tests
-        run: make test
-
       # The Rust core and the Swift app, as `make` builds them.
       - name: Build the app
         run: make
+
+      # The core's tests (cargo) and the app's (every tools/test-*.sh, tools/run-app-tests.sh).
+      - name: Tests
+        run: make test
 
       # Headless: the probe, and a frame drawn offscreen.
       - name: Smoke
