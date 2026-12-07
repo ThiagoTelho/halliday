@@ -597,7 +597,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   (`GameUpscaler`, `app/Resources/fsr1/`, AMD MIT), an outer-edge field-of-view crop negotiated
   before the game renders (`GameImageSettingsGeometry`, `ProjectionGeometry`), all off by default;
   size and crop apply to the next game session, filters live. Cadence: 90 or 120 Hz chosen live
-  (`PSVR2RefreshModes`, confirmed before it is saved), and the game's budget Off / Half / Auto
+  (`PSVR2RefreshModes`, confirmed before it is saved; macOS puts the headset back at 90 Hz when the Mac's displays are rearranged, as when the browser's virtual display arrives, so the chosen rate is asked for again after a change of displays, `HeadsetRefreshKeeper`, at most three times in 30 s: until 2026-12-07 every session with the browser ran at 90 whatever was chosen), and the game's budget Off / Half / Auto
   (`GameHalfFrameRateMode`, `GameFrameCadence`, `GameAutoFrameRate`: Half after two 0.5 s windows
   under 97 % of the refresh, full-rate probes from 5 s, backing off 8/16/30 s) while head,
   controllers and display stay at full rate. Spacewarp 2× (`GameSpacewarp*`, `GameOpticalFlow`,

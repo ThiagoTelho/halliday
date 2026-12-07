@@ -369,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     private var headsetHz: Float = 90
     private var refreshSwitchTask: Task<Void, Never>?
     private var preferredRefreshKey: String?
+    private var refreshKeeper = HeadsetRefreshKeeper()
 
     init(replayPath: String?) {
         self.replayPath = replayPath
@@ -654,6 +655,7 @@ if !open, passthroughForVideo {
             MainActor.assumeIsolated {
                 if self?.headsetDisplayNow == nil {
                     self?.preferredRefreshKey = nil
+                    self?.refreshKeeper.reset()
                     self?.refreshSwitchTask?.cancel()
                     self?.headsetDisplayLeft(settled: false)
                 }
@@ -661,7 +663,8 @@ if !open, passthroughForVideo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated {
                 guard let self else { return }
                 self.headsetDisplayLeft(settled: true)
-                if self.headsetWindow != nil, let screen = self.headsetDisplayNow {
+                if self.headsetWindow != nil, let screen = self.headsetDisplayNow,
+                   !self.restoreHeadsetRefresh(screen) {
                     self.adoptHeadsetRefresh(Self.physicalRefreshRate(screen), screen: screen)
                 }
                 _ = self.lookForHeadset()
@@ -4133,6 +4136,22 @@ if !open, passthroughForVideo {
         }
         settingsPanel?.setNeedsDisplay()
         companion?.model.refresh()
+    }
+
+    /// After a change of the Mac's displays: macOS puts the headset back at 90 Hz when the
+    /// displays are rearranged (the browser's virtual display arriving does it), so the rate
+    /// the person chose is asked for again, as often as `HeadsetRefreshKeeper` allows. True
+    /// when it was asked for: the rate macOS left is then not taken on.
+    private func restoreHeadsetRefresh(_ screen: NSScreen) -> Bool {
+        guard onHeadset, let id = Self.displayID(screen) else { return false }
+        let wanted = Settings.shared.headsetRefreshHz
+        let current = PSVR2RefreshModes.currentRate(for: id)
+        guard refreshKeeper.shouldRestore(wanted: wanted, current: current,
+            available: availableHeadsetRefreshRates, switching: refreshSwitchTask != nil,
+            now: CACurrentMediaTime()) else { return false }
+        log("[display] the headset was put at \(current ?? 0) Hz by a change of displays: asking for \(wanted) again")
+        requestHeadsetRefresh(wanted)
+        return refreshSwitchTask != nil
     }
 
     /// Restore a deliberately chosen mode once per display connection, after
