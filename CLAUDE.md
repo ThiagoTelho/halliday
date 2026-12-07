@@ -903,7 +903,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   raised it when frames then missed, 60 to 87 frames a second for the rest of a session; the
   floor kept the GPU busy between frames). With the compositor the clock did not fall in two
   5-minute sessions (2026-11-28); if frames fall like that again after some minutes, the floor
-  is the first thing to bring back. The lens pass's shortest time in `[stat]` reads the clock:
+  is the first thing to bring back. It does fall with the browser open (2026-12-07, docs/COMFORT.md
+  F3e: 0.6 % of refreshes lost against 0.13 % with a floor rebuilt for the compositor, unworn);
+  the floor waits for a worn comparison. The lens pass's shortest time in `[stat]` reads the clock:
   0.99 ms is 1398 MHz, 1.24 is 1110, 1.70 is 808, 2.24 is 612.
 - `FrameTrace.swift` (ROADMAP W19.11): on the headset (and `--test-headset`) every refresh lost is
   a `[hitch]` line: "main thread late" (the frame started over one and a half periods after the
