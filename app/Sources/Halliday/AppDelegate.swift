@@ -1767,6 +1767,11 @@ if !open, passthroughForVideo {
                 let before = leanSeen[hand].map { CACurrentMediaTime() - $0.time < 0.5 ? $0.turn : .zero } ?? .zero
                 leanSeen[hand] = (simd_mix(before, lean, SIMD3(repeating: 0.3)), CACurrentMediaTime())
             }
+            if HandCapture.shared.isOn {
+                HandCapture.shared.write(HandCaptureFormat.fix(hand: hand.name, exposureNs: frame.exposureHostNs,
+                    counter: Int64(frame.counter), inHead: fix.position, inRoom: at, heading: fix.heading,
+                    tilt: SIMD2(fix.tilt.x, fix.tilt.y), sightings: Int(fix.sightings), rms: fix.rms))
+            }
             let s = handStats[hand] ?? (0, 0, 0)
             handStats[hand] = (s.fixes + 1, s.sightings + Int(fix.sightings), s.rms + fix.rms)
             if hand == .left { sweepSeen.left += 1 } else { sweepSeen.right += 1 }
@@ -1776,7 +1781,6 @@ if !open, passthroughForVideo {
     private var cameraLogTime: CFTimeInterval = 0
     private var cameraFrames = [Int](repeating: 0, count: 4)
     private var ledsStarted = false
-    private var cameraDump: FileHandle?
     private var cameraDumped = [Int](repeating: -1, count: 4)
     private var cameraDumpStarted: CFTimeInterval?
     private var cameraDumpFinished = false
@@ -1911,17 +1915,15 @@ if !open, passthroughForVideo {
         // `--camera-dump FILE`: every new frame's spots, with the controllers' orientations and
         // the head's pose, a line of text each, for working the geometry out afterwards.
         if !cameraDumpFinished, let i = a.firstIndex(of: "--camera-dump"), i + 1 < a.count {
-            if cameraDump == nil {
-                FileManager.default.createFile(atPath: a[i + 1], contents: nil)
-                cameraDump = FileHandle(forWritingAtPath: a[i + 1])
+            if cameraDumpStarted == nil {
+                if !HandCapture.shared.start(path: a[i + 1]) { log("[hands diagnostic] couldn't write the camera capture") }
                 cameraDumpStarted = CACurrentMediaTime()
             }
             let duration = a.firstIndex(of: "--camera-dump-seconds").flatMap {
                 $0 + 1 < a.count ? Double(a[$0 + 1]) : nil
             }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             if let duration, let started = cameraDumpStarted, CACurrentMediaTime() - started >= duration {
-                try? cameraDump?.close()
-                cameraDump = nil
+                HandCapture.shared.stop()
                 cameraDumpFinished = true
                 log("[hands diagnostic] camera capture completed")
             }
@@ -1953,7 +1955,7 @@ if !open, passthroughForVideo {
                                    h.orientation.imag.x, h.orientation.imag.y, h.orientation.imag.z, h.orientation.real)
                 }
                 line += " now \(now)"
-                cameraDump?.write((line + "\n").data(using: .utf8)!)
+                HandCapture.shared.write(line)
             }
         }
         let now = CACurrentMediaTime()
@@ -2045,10 +2047,17 @@ if !open, passthroughForVideo {
                 let forward = head.orientation.act(SIMD3<Float>(0, 0, -1))
                 let heading = simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
                 let guess = head.position + heading.act(SIMD3(hand == .left ? -0.20 : 0.20, -0.30, -0.42))
+                let seenPlace = handPlace(hand, atNs: predicted.targetHostNs)
+                let gameAim = GameControllerAlignment.senseOrientation(senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds),
+                    pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt)
+                if HandCapture.shared.isOn {
+                    HandCapture.shared.write(HandCaptureFormat.pose(hand: hand.name, nowNs: hostTimeNs(),
+                        targetNs: predicted.targetHostNs, position: seenPlace ?? guess,
+                        orientation: gameAim.vector, seen: seenPlace != nil))
+                }
                 game.realHands[slot] = GameBridge.RealHand(
-                    position: handPlace(hand, atNs: predicted.targetHostNs) ?? guess,
-                    orientation: GameControllerAlignment.senseOrientation(senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds),
-                        pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt),
+                    position: seenPlace ?? guess,
+                    orientation: gameAim,
                     trigger: state.trigger, triggerPressed: state.buttons.contains(.trigger), grip: state.buttons.contains(.grip),
                     stick: state.stick, stickClick: state.buttons.contains(.stick), stickTouch: state.buttons.contains(.stickTouch),
                     lower: state.buttons.contains(.lower), upper: state.buttons.contains(.upper), menu: state.buttons.contains(.menu),

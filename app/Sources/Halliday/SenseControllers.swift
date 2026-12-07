@@ -517,6 +517,10 @@ final class SenseControllers: @unchecked Sendable {
         d.owner = self
         IOHIDDeviceRegisterInputReportCallback(device, d.buffer, Device.bufferSize, { context, _, _, _, _, report, length in
             let d = Unmanaged<Device>.fromOpaque(context!).takeUnretainedValue()
+            if HandCapture.shared.isOn {
+                HandCapture.shared.write(HandCaptureFormat.report(hand: d.hand.name, hostNs: hostTimeNs(),
+                    bytes: UnsafeBufferPointer(start: report, count: length)))
+            }
             if halliday_sense_report(d.core, report, length) { d.owner?.receiveOutputFeedback(d, report: report, length: length) }
         }, Unmanaged.passUnretained(d).toOpaque())
         lock.lock()

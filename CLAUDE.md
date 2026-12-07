@@ -132,7 +132,13 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   and `--cameras MODE [--camera-threshold N] [--leds [CYCLE_MS]]` to switch them on with a log
   line a second (`AppDelegate.updateCameras`); `--camera-dump FILE` also writes every exposure's
   spots, the head's pose at the exposure and each controller's orientation, for
-  `halliday-probe hands`. Before a capture, see `[sense] … connected` in the log: controllers
+  `halliday-probe hands`. Since 2026-12-07 the same file also holds every controller report as it
+  arrived (`report`), every fix the live tracker made (`fix`) and every hand pose given to a
+  game with the moment it was for (`pose`): `HandCapture.swift`, the lines' layout in its
+  header. A capture of real play is the benchmark for the controllers' tracking: how often a
+  hand is found by where it is in view, how long losses last, and how far a predicted pose was
+  from where the cameras then saw the hand. `halliday-probe hands` does not read the fisheye
+  mode's captures yet. Before a capture, see `[sense] … connected` in the log: controllers
   left lying go to sleep. An exposure's host time takes the wrap of the headset's 32-bit clock
   nearest to now.
 - Controllers seen by the cameras (ROADMAP W11 "E.2 in detail": the numbers, the captures, what is next): `tracking/leds.rs` (where the LEDs
