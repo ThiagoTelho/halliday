@@ -27,6 +27,10 @@ A fault found on the headset that this could have seen gets a check here in the 
 that fixes it (`AppDelegate.runHeadsetCheck`, the rule in `tools/headset_check.py`, its case in
 `tools/tests/test_headset_check.py`).
 
+When the click check fails, the log's `[check] cursor:` line says what the window server has
+under the locked cursor, front to back: no `halliday@…` there means Halliday's window is not
+where the cursor is.
+
 `QUIET=1` is the part that takes nothing from whoever is using the Mac (no click, no keys): for
 runs while working, not for a release.
 

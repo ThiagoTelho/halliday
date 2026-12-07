@@ -72,5 +72,24 @@ class HeadsetCheckVerdict(unittest.TestCase):
         self.assertIn("no fatal error in the log", failed(GOOD + "\nhalliday/X.swift:3: Fatal error: nope"))
 
 
+class HeadsetWindowStays(unittest.TestCase):
+    """AppKit moved the headset's window onto the Mac's main screen at a change of displays and
+    nothing brought it back: the locked cursor was left over the bare desktop of the headset's
+    display, and the first click made another program active (found by the headset check with
+    a headset connected). The app must put the window back after every change."""
+
+    def test_the_display_change_handler_puts_the_window_back(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, "app", "Sources", "Halliday", "AppDelegate.swift")) as f:
+            source = f.read()
+        handler = source[source.index("didChangeScreenParametersNotification"):]
+        handler = handler[:handler.index("updateTitle()")]
+        self.assertIn("keepHeadsetWindowOnItsDisplay()", handler)
+        body = source[source.index("private func keepHeadsetWindowOnItsDisplay()"):]
+        body = body[:body.index("\n    }\n")]
+        self.assertIn("headsetWindow.setFrame(screen.frame", body)
+        self.assertIn("setPointerLock(true, force: true)", body)
+
+
 if __name__ == "__main__":
     unittest.main()

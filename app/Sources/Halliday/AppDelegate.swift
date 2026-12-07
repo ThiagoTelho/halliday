@@ -665,6 +665,7 @@ if !open, passthroughForVideo {
                     self.adoptHeadsetRefresh(Self.physicalRefreshRate(screen), screen: screen)
                 }
                 _ = self.lookForHeadset()
+                self.keepHeadsetWindowOnItsDisplay()
             } }
         }
         updateTitle()
@@ -953,6 +954,7 @@ if !open, passthroughForVideo {
             let w = window
             log("[check] \(name): onHeadset=\(onHeadset) headsetWindow=\(w is HeadsetWindow) active=\(NSApp.isActive) "
                 + "locked=\(pointerLocked) key=\(w?.isKeyWindow == true) passesClicks=\(w?.ignoresMouseEvents == true)"
+                + " frame=\(Int(w?.frame.minX ?? 0)),\(Int(w?.frame.minY ?? 0)),\(Int(w?.frame.width ?? 0))x\(Int(w?.frame.height ?? 0))"
                 + (more.isEmpty ? "" : " " + more))
         }
         func at(_ seconds: Double, _ work: @escaping () -> Void) {
@@ -961,11 +963,26 @@ if !open, passthroughForVideo {
         log("[check] begin: input=\(input)")
         at(5) { [self] in
             observe("start")
-            guard input else { return }
+            log("[check] screens: window=\(window?.frame ?? .zero) screens=\(NSScreen.screens.map { "\($0.frame)@\($0.backingScaleFactor)" })")
+            // Only with the mouse locked to Halliday: free, the click would land wherever the
+            // person's own cursor is.
+            guard input, NSApp.isActive, pointerLocked, let spot = CGEvent(source: nil)?.location else { return }
             // The pointer at nothing: the click is to be taken by Halliday, not to press a control.
             InputState.shared.aim(SIMD3(0, 0.66, -0.75))
             let before = checkViewClicks
-            let spot = CGEvent(source: nil)?.location ?? .zero
+            // What the window server has under the cursor, front to back: Halliday's own windows
+            // by their level, anything else unnamed.
+            let own = ProcessInfo.processInfo.processIdentifier
+            let under = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                .filter { info in
+                    guard let b = info[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+                    return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(spot)
+                }
+                .prefix(6).map { info -> String in
+                    let mine = (info[kCGWindowOwnerPID as String] as? Int32) == own
+                    return "\(mine ? "halliday" : "other")@\(info[kCGWindowLayer as String] as? Int ?? 0)"
+                }
+            log("[check] cursor: at=\(Int(spot.x)),\(Int(spot.y)) centre=\(view?.globalCenter.map { "\(Int($0.x)),\(Int($0.y))" } ?? "none") under=\(under.joined(separator: ">"))")
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: spot, mouseButton: .left)?
                     .post(tap: .cghidEventTap)
@@ -4012,6 +4029,19 @@ if !open, passthroughForVideo {
     private var screensObserver: NSObjectProtocol?
 
     /// The headset's display, if macOS shows one now.
+    /// After a change of the Mac's displays: the headset's window back on the headset's display.
+    /// AppKit moves a window whose display left for a moment (a change of refresh rate, another
+    /// display arriving) onto the main screen, and nothing brought it back: the headset black,
+    /// Halliday's picture over the Mac's screen, and the locked cursor over the bare desktop of
+    /// the headset's display, where the first click made another program active.
+    private func keepHeadsetWindowOnItsDisplay() {
+        guard onHeadset, let headsetWindow, window === headsetWindow, let screen = headsetDisplayNow,
+              headsetWindow.frame != screen.frame else { return }
+        log("[display] the headset's window was moved to \(headsetWindow.frame): back on \(screen.frame)")
+        headsetWindow.setFrame(screen.frame, display: true)
+        if pointerLocked { setPointerLock(true, force: true) }
+    }
+
     private var headsetDisplayNow: NSScreen? {
         NSScreen.screens.first { $0.convertRectToBacking($0.frame).size == headsetPanelPixels }
     }

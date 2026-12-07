@@ -1244,8 +1244,16 @@ Nap while running (`ProcessInfo.beginActivity`): its window on the Mac is often 
   logs untouched. A fault found on the headset that it could have seen gets a check there with
   its fix. Not a `tools/test-*.sh`: it needs a window server and takes the mouse, so CI never
   runs it. Its first run found `--test-headset` stopping Halliday at launch (the timer's
-  handler inherited the main actor: Swift 6 traps at its first tick; `@Sendable` now). The part
-  with the click and the keys has not been run yet (2026-12-07).
+  handler inherited the main actor: Swift 6 traps at its first tick; `@Sendable` now), and its
+  first whole run, with a headset connected beside the test display, that AppKit moves the
+  headset's window onto the Mac's main screen at a change of displays
+  (`_displayChangedSoAdjustWindows`) and nothing brought it back: the locked cursor over the
+  bare desktop, the first click making another program active.
+  `AppDelegate.keepHeadsetWindowOnItsDisplay`, a second after every change of displays, puts it
+  back and locks the cursor to its middle again. Whether people met this outside the check
+  (a change of refresh rate drops the display for a moment) is not known. The `[check] cursor:`
+  line says what the window server has under the cursor (`halliday@LEVEL` or `other@LEVEL`,
+  front to back): read it first when the click check fails. 11 of 11 on 2026-12-07.
 - Protocol, tracking, math and timing code goes in Rust (`core/`). Apple framework code goes in Swift (`app/`).
 - When porting from Monado, GAV or PSVR2Toolkit, say so in the file header and keep THIRD-PARTY.md in step.
   Don't copy GPL code. Never add Sony binaries or firmware.
