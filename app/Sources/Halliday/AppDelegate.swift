@@ -1242,7 +1242,7 @@ if !open, passthroughForVideo {
                 picker.close()
             } else if CGPreflightScreenCaptureAccess(), let picker {
                 closeOverlays()
-                picker.place(head: currentHead, distance: overlayDistance(WindowPicker.distance), below: WindowPicker.below)
+                picker.place(head: currentHead, distance: overlayDistance(WindowPicker.distance), below: overlayBelow(picker, WindowPicker.below))
                 picker.open()
             } else {
                 notify("macOS hasn't let Halliday see the Mac's windows: allow it on the Mac's screen", kind: .warning)
@@ -2273,7 +2273,7 @@ if !open, passthroughForVideo {
             }()
             closeOverlays()
             panel.reload()
-            panel.place(head: currentHead, distance: overlayDistance(SettingsPanel.distance), below: SettingsPanel.below)
+            panel.place(head: currentHead, distance: overlayDistance(SettingsPanel.distance), below: overlayBelow(panel, SettingsPanel.below))
             settingsOpen = true
         }
         lastDockClock = 0
@@ -2503,22 +2503,22 @@ if !open, passthroughForVideo {
         }
         photoControlsNeedPlacement = true
         if notesOpen, let p = notes {
-            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(NotesPanel.distance), below: NotesPanel.below) }
+            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(NotesPanel.distance), below: overlayBelow(p, NotesPanel.below)) }
         }
         // Open panels glide to the new front with everything else.
         if let picker, picker.isOpen {
-            picker.glide(around: head.position) { picker.place(head: head, distance: overlayDistance(WindowPicker.distance), below: WindowPicker.below) }
+            picker.glide(around: head.position) { picker.place(head: head, distance: overlayDistance(WindowPicker.distance), below: overlayBelow(picker, WindowPicker.below)) }
         }
         if fileBrowserOpen, let p = fileBrowser {
-            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(FileBrowser.distance), below: FileBrowser.below) }
+            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(FileBrowser.distance), below: overlayBelow(p, FileBrowser.below)) }
         }
         if launcherOpen, let p = launcher {
-            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(AppLauncher.distance), below: AppLauncher.below) }
+            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(AppLauncher.distance), below: overlayBelow(p, AppLauncher.below)) }
         }
         if gameAway, game?.isPresenting == true {
             placeGameBar(head: head)
         } else if settingsOpen, let p = settingsPanel {
-            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(SettingsPanel.distance), below: SettingsPanel.below) }
+            p.glide(around: head.position) { p.place(head: head, distance: overlayDistance(SettingsPanel.distance), below: overlayBelow(p, SettingsPanel.below)) }
         }
         if keyboardOpen, let p = keyboard {
             p.glide(around: head.position) { p.place(head: head, distance: KeyboardPanel.distance, below: KeyboardPanel.below) }
@@ -2579,7 +2579,7 @@ if !open, passthroughForVideo {
         let topic = game?.isPresenting == true ? "games" : video?.isOpen == true ? "video" : "controllers"
         closeOverlays()
         panel.show(topic: topic)
-        panel.place(head: currentHead, distance: overlayDistance(ControlsPanel.distance), below: ControlsPanel.below)
+        panel.place(head: currentHead, distance: overlayDistance(ControlsPanel.distance), below: overlayBelow(panel, ControlsPanel.below))
         controlsOpen = true
     }
 
@@ -2594,7 +2594,7 @@ if !open, passthroughForVideo {
             return p
         }()
         closeOverlays()
-        panel.place(head: currentHead, distance: overlayDistance(ClockPanel.distance), below: ClockPanel.below)
+        panel.place(head: currentHead, distance: overlayDistance(ClockPanel.distance), below: overlayBelow(panel, ClockPanel.below))
         panel.setNeedsDisplay()
         clockOpen = true
     }
@@ -2624,7 +2624,7 @@ if !open, passthroughForVideo {
             return p
         }()
         closeOverlays()
-        panel.place(head: currentHead, distance: overlayDistance(MusicPanel.distance), below: MusicPanel.below)
+        panel.place(head: currentHead, distance: overlayDistance(MusicPanel.distance), below: overlayBelow(panel, MusicPanel.below))
         panel.start()
         musicOpen = true
     }
@@ -2650,7 +2650,7 @@ if !open, passthroughForVideo {
             }()
             closeOverlays()
             panel.prepare(opening: file)
-            panel.place(head: currentHead, distance: overlayDistance(NotesPanel.distance), below: NotesPanel.below)
+            panel.place(head: currentHead, distance: overlayDistance(NotesPanel.distance), below: overlayBelow(panel, NotesPanel.below))
             notesOpen = true
             // Notes are written with the keyboard: Halliday takes the keys.
             takeKeyboard()
@@ -2731,7 +2731,7 @@ if !open, passthroughForVideo {
             }()
             closeOverlays()
             panel.prepare()
-            panel.place(head: currentHead, distance: overlayDistance(AppLauncher.distance), below: AppLauncher.below)
+            panel.place(head: currentHead, distance: overlayDistance(AppLauncher.distance), below: overlayBelow(panel, AppLauncher.below))
             launcherOpen = true
             // The launcher is searched with the Mac keyboard: Halliday takes the keys.
             takeKeyboard()
@@ -2907,6 +2907,12 @@ if !open, passthroughForVideo {
     /// The distance for a panel that must be in front of everything (picker, file browser, notice):
     /// its usual distance, or closer when a window is nearer than that. Panels are sized as angles,
     /// so one placed closer looks the same.
+    /// How far below eye level one of Halliday's panels goes: its own angle, or higher when it
+    /// is tall enough to run down behind the dock (`OverlayPlacement`).
+    private func overlayBelow(_ panel: VRPanel, _ nominal: Float) -> Float {
+        OverlayPlacement.below(nominal: nominal, surfaceHeight: Float(panel.surface.height), dockTop: Dock.zoneTop)
+    }
+
     private func overlayDistance(_ preferred: Float) -> Float {
         guard let wm = windowManager, !wm.windowsHidden else { return preferred }
         let head = currentHead.position
@@ -2966,7 +2972,7 @@ if !open, passthroughForVideo {
             let wasOpen = fileBrowserOpen
             closeOverlays()
             panel.refresh(mode: mode, start: start)
-            if !wasOpen { panel.place(head: currentHead, distance: overlayDistance(FileBrowser.distance), below: FileBrowser.below) }
+            if !wasOpen { panel.place(head: currentHead, distance: overlayDistance(FileBrowser.distance), below: overlayBelow(panel, FileBrowser.below)) }
             fileBrowserOpen = true
         }
         lastDockClock = 0
@@ -4379,7 +4385,7 @@ if !open, passthroughForVideo {
             let settingsHalfWidth = atan(Float(settingsPanel.size.width) / 2000)
             gameBar.place(head: head, distance: GameBar.distance, below: GameBar.below,
                           yawOffset: settingsHalfWidth + halfGap)
-            settingsPanel.place(head: head, distance: overlayDistance(SettingsPanel.distance), below: SettingsPanel.below,
+            settingsPanel.place(head: head, distance: overlayDistance(SettingsPanel.distance), below: overlayBelow(settingsPanel, SettingsPanel.below),
                                 yawOffset: -(gameHalfWidth + halfGap))
         } else {
             gameBar.place(head: head, distance: GameBar.distance, below: GameBar.below)
@@ -4405,7 +4411,7 @@ if !open, passthroughForVideo {
         }()
         closeOverlays()
         panel.prepare()
-        panel.place(head: currentHead, distance: overlayDistance(GamesPanel.distance), below: GamesPanel.below)
+        panel.place(head: currentHead, distance: overlayDistance(GamesPanel.distance), below: overlayBelow(panel, GamesPanel.below))
         gamesOpen = true
     }
 

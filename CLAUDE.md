@@ -812,7 +812,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   positions windows (arc order `arcOrder`, rows, room around hand-placed windows, the dock's band
   `reserved`); the geometry is in `Placement.swift` (`ViewRect`, `ReservedZone`, `ViewGeometry`).
   `QuadLayer.tier` puts Halliday's panels (2) and notices (3) over windows (0) whatever the
-  distances. `--drag-test` remembers the dragged window's place in UserDefaults like a real drag.
+  distances. Halliday's own panels are placed in height by `AppDelegate.overlayBelow`
+  (`OverlayPlacement.swift`, pure, tested by `tools/test-overlay-placement.sh`): the panel's own
+  `below`, or higher when its glass would run down into the dock's band (`Dock.zoneTop`): on the
+  headset the dock covered the bottom rows of Settings (2026-12-07). Every `place(…
+  overlayDistance(X.distance) …)` goes through it; a wiring test fails on one that doesn't. `--drag-test` remembers the dragged window's place in UserDefaults like a real drag.
 - Craft (docs/ui.md "Real glass", "Controls and states", "Motion", "Sound"): `Controls.swift` draws
   every control and every panel moment (loading, empty, error) for all panels: use it, never draw a
   button by hand. A panel's glass goes through `VRPanel.drawGlass` (the shader blurs the place
