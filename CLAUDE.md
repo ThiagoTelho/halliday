@@ -43,7 +43,7 @@ make release    # build/release/Halliday.app: every Mach-O signed with this Mac'
 make dmg        # build/release/Halliday-<version>.dmg from it, signed (tools/make-dmg.sh)
 make notarize   # notarize and staple the app, make the DMG, notarize and staple it (tools/notarize.sh; keychain profile "halliday-notary", stored by the person releasing)
 make appcast NOTES=FILE  # build/release/appcast.xml: Sparkle's feed for the notarized DMG, EdDSA-signed with the releaser's key, the release's notes (Markdown) embedded and its dates in UTC (tools/make-appcast.sh); check the notes first with `build/halliday --release-notes-snapshot FILE OUT.png`
-make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the feed (tools/publish.sh; committed and pushed first). A release: make release notarize appcast publish NOTES=…
+make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the feed (tools/publish.sh; run on main at GitHub's commit). A release: the version commit ("Halliday X": Info.plist's two strings and the three Cargo.toml) through a pull request like any change, main being protected; then, on main, make release notarize appcast publish NOTES=…
 make lint       # privacy check (tools/check-privacy.sh) + rustfmt --check + clippy -D warnings
 make fmt        # format Rust code
 tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (git-ignored); builds the loader (cmake)
