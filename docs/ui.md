@@ -170,6 +170,10 @@ Where windows go is decided in one place, `WindowManager.arrange` (geometry in `
   the user.
 - **The dock's band** (`ReservedZone`): no window or window bar enters it. A window in the arc above
   the dock sits higher by what its bar needs; a dragged window stops at the band.
+  Halliday's own panels keep out of it too (`OverlayPlacement`, `AppDelegate.overlayBelow`): a
+  panel goes at its own angle below eye level, or higher when it is tall enough for its lower
+  edge to come within 20 mrad of the band. The dock is nearer and drawn over panels, so a tall
+  one (Settings, 920 dmm) ran down behind it and its bottom rows could not be pointed at.
 - **Hand-placed windows** stay where they were put. The arc leaves room around the ones at about its
   distance; one dropped on another settles beside it; a remembered place that is taken, or inside
   the band, is not used.
