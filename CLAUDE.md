@@ -5,7 +5,9 @@ Guidance for Claude Code working in this repository.
 ## Documents
 
 For people using Halliday: README.md, PRIVACY.md, THIRD-PARTY.md, LICENSE and docs/extensions.md.
-For people working on it: this file, docs/PLAN.md (architecture, milestones, hardware facts),
+For people working on it: this file, CONTRIBUTING.md (how to build, what a change needs, the
+rules; the issue forms and the pull request template in .github/ ask for the same),
+docs/release-checklist.md (the three gates before a release), docs/PLAN.md (architecture, milestones, hardware facts),
 docs/ROADMAP.md (the workstreams: steps, measurements, decisions), docs/ui.md (the interface's
 rules), docs/first-hardware-session.md, docs/upstream-issues.md, docs/COMFORT.md (the 2026-11-20
 investigation of frame loss and lag: read it before any tracking, pacing or frame-loss work),
@@ -30,6 +32,7 @@ make run        # build and run the app (ARGS="--replay FILE" etc.)
 make open       # build the .app, launch it through macOS (permissions belong to Halliday), tail its log; on the PS VR2 when it is connected, with hand tracking
 make smoke      # headless: --probe and --snapshot (no window, no permissions)
 make test       # the app's tests (`make app-test`: every tools/test-*.sh, through tools/run-app-tests.sh) and the cargo tests
+make headset-check  # the headset path as a person uses it, before a release (tools/headset-check.sh; docs/release-checklist.md): takes the mouse and keyboard for ~15 s; QUIET=1 takes nothing (frames, a panel, recenter), REAL=1 on the connected headset
 make openxr       # Halliday's OpenXR runtime and its manifest in build/openxr/ (XR_RUNTIME_JSON=…)
 make openxr-check  # a client against the runtime through the real Khronos loader (reference/openxr-sdk)
 make openxr-metal-check  # a Metal OpenXR session drawing into Halliday (or halliday-probe game-host), which must run; FRAMES=n
@@ -43,7 +46,7 @@ make release    # build/release/Halliday.app: every Mach-O signed with this Mac'
 make dmg        # build/release/Halliday-<version>.dmg from it, signed (tools/make-dmg.sh)
 make notarize   # notarize and staple the app, make the DMG, notarize and staple it (tools/notarize.sh; keychain profile "halliday-notary", stored by the person releasing)
 make appcast NOTES=FILE  # build/release/appcast.xml: Sparkle's feed for the notarized DMG, EdDSA-signed with the releaser's key, the release's notes (Markdown) embedded and its dates in UTC (tools/make-appcast.sh); check the notes first with `build/halliday --release-notes-snapshot FILE OUT.png`
-make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the feed (tools/publish.sh; run on main at GitHub's commit). A release: the version commit ("Halliday X": Info.plist's two strings and the three Cargo.toml) through a pull request like any change, main being protected; then, on main, make release notarize appcast publish NOTES=…
+make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the feed (tools/publish.sh; run on main at GitHub's commit). A release: the version commit ("Halliday X": Info.plist's two strings and the three Cargo.toml) through a pull request like any change, main being protected, after docs/release-checklist.md's three gates (`make lint test smoke`, `make headset-check`, ten minutes worn); then, on main, make release notarize appcast publish NOTES=…
 make lint       # privacy check (tools/check-privacy.sh) + rustfmt --check + clippy -D warnings
 make fmt        # format Rust code
 tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (git-ignored); builds the loader (cmake)
@@ -1231,6 +1234,18 @@ Nap while running (`ProcessInfo.beginActivity`): its window on the Mac is often 
   target runs is not a test: one failed unseen for days. What can only be seen on the headset
   is said plainly ("not tried on the headset yet") beside the automated part, never instead of
   it.
+- **The headset check** (`make headset-check`; docs/release-checklist.md): what a unit test can't
+  reach, the window server and the headset's window, run on a display of the headset's size
+  (`--test-headset`, a synthetic recording). `--headset-check [quiet]` (`AppDelegate.runHeadsetCheck`)
+  posts a real click and real keys through macOS (the keys only while Halliday's own window has
+  the keyboard), opens the launcher, recenters, writes `[check] NAME: key=value` lines and quits;
+  `tools/headset_check.py` judges the log, and its rules are tested in `make test`
+  (`tools/test-headset-check-verdict.sh`). `--log-file PATH` sends a run's log there, the real
+  logs untouched. A fault found on the headset that it could have seen gets a check there with
+  its fix. Not a `tools/test-*.sh`: it needs a window server and takes the mouse, so CI never
+  runs it. Its first run found `--test-headset` stopping Halliday at launch (the timer's
+  handler inherited the main actor: Swift 6 traps at its first tick; `@Sendable` now). The part
+  with the click and the keys has not been run yet (2026-12-07).
 - Protocol, tracking, math and timing code goes in Rust (`core/`). Apple framework code goes in Swift (`app/`).
 - When porting from Monado, GAV or PSVR2Toolkit, say so in the file header and keep THIRD-PARTY.md in step.
   Don't copy GPL code. Never add Sony binaries or firmware.

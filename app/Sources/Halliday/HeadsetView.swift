@@ -76,7 +76,9 @@ final class HeadsetView: NSView {
             let t = DispatchSource.makeTimerSource(flags: .strict,
                 queue: DispatchQueue(label: "halliday.test-display", qos: .userInteractive))
             t.schedule(deadline: .now(), repeating: period, leeway: .nanoseconds(0))
-            t.setEventHandler { [weak self] in
+            // Sendable: the handler runs on the timer's queue. Left to inherit this method's main
+            // actor, Swift 6 stops the app at the first tick (`--test-headset` did, at launch).
+            t.setEventHandler { @Sendable [weak self] in
                 let now = CACurrentMediaTime(), target = now + period
                 pulses.pulse(clock: pulseClock, startedNs: Int64(now * 1e9),
                     baseTargetNs: Int64(target * 1e9), linkTargetNs: Int64(target * 1e9))

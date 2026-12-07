@@ -33,6 +33,8 @@ final class AppLauncher: VRPanel {
     ]
     private var macApps: [App] = []
     private var filter = ""
+    /// What is typed in the search (the headset check reads it).
+    var searchText: String { filter }
     /// The Mac's apps are being read for the first time.
     private var scanning = false
     private var icons: [String: CGImage] = [:]

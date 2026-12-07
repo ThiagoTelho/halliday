@@ -26,6 +26,7 @@
   <a href="#install">Install</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="docs/extensions.md">Extensions</a> ·
+  <a href="#contributing">Contributing</a> ·
   <a href="#support-halliday">Support</a>
 </p>
 
@@ -468,6 +469,14 @@ independent RCAS sharpening before headset reprojection.
 | `extensions/example/` | An example extension, to start one from ([docs/extensions.md](docs/extensions.md)) |
 | `tools/` | Development scripts, including the privacy check and the patch for Klepton |
 | `docs/` | The extensions guide, and the images of this page |
+
+## Contributing
+
+Help is welcome, with or without a headset: nearly everything runs in a window on the Mac's
+screen. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build Halliday, what a change needs and
+the few rules that hold. A report of what happened on your Mac, or of how a game or an app
+runs, helps as much as code: the [issue forms](https://github.com/ThiagoTelho/halliday/issues/new/choose)
+ask for what is needed.
 
 ## Support Halliday
 

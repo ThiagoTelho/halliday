@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to contribute
+    url: https://github.com/ThiagoTelho/halliday/blob/main/CONTRIBUTING.md
+    about: Building Halliday, what a change needs, and the rules.

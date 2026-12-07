@@ -904,6 +904,10 @@ if !open, passthroughForVideo {
                 self.video?.tilt(yaw: view.1 * .pi / 180, pitch: view.2 * .pi / 180)
             }
         }
+        // Debug: --headset-check [quiet] runs the release gate's script (`runHeadsetCheck`).
+        if let i = args.firstIndex(of: "--headset-check") {
+            runHeadsetCheck(input: !(i + 1 < args.count && args[i + 1] == "quiet"))
+        }
         if let i = args.firstIndex(of: "--keys-later"), i + 1 < args.count {
             let keys = args[i + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in for k in keys { self?.handleKey(k) } }
@@ -929,6 +933,76 @@ if !open, passthroughForVideo {
                 saveFrame(renderer: renderer, head: head, calibration: self.mouse.calibration, to: path)
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    // --- The headset check (`make headset-check`, tools/headset-check.sh) ---
+
+    /// Clicks the view was given by macOS (a real mouse, or the check's own real click).
+    private var checkViewClicks = 0
+
+    /// What can't be seen from a unit test, done as a person would and written to the log as
+    /// `[check] NAME: key=value …` lines, which tools/headset_check.py judges; Halliday quits at
+    /// its end. With `input`, a real click and real keys are posted through macOS, as a mouse
+    /// and a keyboard send them (issues #20 and #22: both only failed through the window
+    /// server); Halliday must then be the active app, and it holds the mouse for those seconds.
+    /// The keys are posted only while Halliday's own window has the keyboard: they can't land
+    /// in another program.
+    private func runHeadsetCheck(input: Bool) {
+        func observe(_ name: String, _ more: String = "") {
+            let w = window
+            log("[check] \(name): onHeadset=\(onHeadset) headsetWindow=\(w is HeadsetWindow) active=\(NSApp.isActive) "
+                + "locked=\(pointerLocked) key=\(w?.isKeyWindow == true) passesClicks=\(w?.ignoresMouseEvents == true)"
+                + (more.isEmpty ? "" : " " + more))
+        }
+        func at(_ seconds: Double, _ work: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+        log("[check] begin: input=\(input)")
+        at(5) { [self] in
+            observe("start")
+            guard input else { return }
+            // The pointer at nothing: the click is to be taken by Halliday, not to press a control.
+            InputState.shared.aim(SIMD3(0, 0.66, -0.75))
+            let before = checkViewClicks
+            let spot = CGEvent(source: nil)?.location ?? .zero
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: spot, mouseButton: .left)?
+                    .post(tap: .cghidEventTap)
+            }
+            at(1.5) { [self] in observe("click", "taken=\(checkViewClicks - before)") }
+        }
+        at(8) { [self] in
+            if !launcherOpen { toggleLauncher() }
+            at(1) { [self] in
+                let canType = input && NSApp.isActive && window?.isKeyWindow == true && launcherOpen
+                if canType {
+                    for unit in "hal".utf16 {
+                        for down in [true, false] {
+                            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+                            event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [unit])
+                            event.flags = []
+                            event.post(tap: .cghidEventTap)
+                        }
+                    }
+                }
+                at(1) { [self] in
+                    observe("typing", "launcher=\(launcherOpen) posted=\(canType) text=\(launcher?.searchText ?? "")")
+                    closeOverlays()
+                    launcherOpen = false
+                }
+            }
+        }
+        at(11) { [self] in
+            recenterUI()
+            at(0.5) { [self] in observe("recenter", "launcher=\(launcherOpen)") }
+        }
+        // Long enough for two of the frame lines (every 600 frames) after the script.
+        at(17) { [self] in
+            log("[check] done")
+            pointerEngaged = false
+            setPointerLock(false)
+            NSApp.terminate(nil)
         }
     }
 
@@ -3447,6 +3521,7 @@ if !open, passthroughForVideo {
     @discardableResult
     func clickedInView(rightButton: Bool, at spot: CGPoint? = nil,
                        source: ControllerPointerPolicy.ClickSource = .desktopMouse) -> Bool {
+        if source == .desktopMouse { checkViewClicks += 1 }
         // A free mouse: the click captures it. In the desktop view the picture is undistorted, so the
         // spot that was clicked is a known direction: the pointer goes there and the click counts,
         // as the user expects. In the headset view the first click only captures.

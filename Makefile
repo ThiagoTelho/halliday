@@ -223,6 +223,13 @@ openxr-metal-check: openxr
 test: app-test
 	$(REMAP) cargo test --manifest-path core/Cargo.toml
 
+# The headset path run as a person uses it, before a release (tools/headset-check.sh): a real
+# click and real keys through macOS on a display of the headset's size. It takes the mouse and
+# the keyboard for about 15 s; QUIET=1 for the part that takes nothing, REAL=1 on the headset.
+.PHONY: headset-check
+headset-check: app
+	tools/headset-check.sh
+
 # The app's own tests: every tools/test-*.sh (tools/run-app-tests.sh says which are not run, and why).
 .PHONY: app-test
 app-test:
