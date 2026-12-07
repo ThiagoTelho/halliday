@@ -665,6 +665,7 @@ if !open, passthroughForVideo {
                     self.adoptHeadsetRefresh(Self.physicalRefreshRate(screen), screen: screen)
                 }
                 _ = self.lookForHeadset()
+                self.keepHeadsetWindowOnItsDisplay()
             } }
         }
         updateTitle()
@@ -904,6 +905,10 @@ if !open, passthroughForVideo {
                 self.video?.tilt(yaw: view.1 * .pi / 180, pitch: view.2 * .pi / 180)
             }
         }
+        // Debug: --headset-check [quiet] runs the release gate's script (`runHeadsetCheck`).
+        if let i = args.firstIndex(of: "--headset-check") {
+            runHeadsetCheck(input: !(i + 1 < args.count && args[i + 1] == "quiet"))
+        }
         if let i = args.firstIndex(of: "--keys-later"), i + 1 < args.count {
             let keys = args[i + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in for k in keys { self?.handleKey(k) } }
@@ -929,6 +934,92 @@ if !open, passthroughForVideo {
                 saveFrame(renderer: renderer, head: head, calibration: self.mouse.calibration, to: path)
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    // --- The headset check (`make headset-check`, tools/headset-check.sh) ---
+
+    /// Clicks the view was given by macOS (a real mouse, or the check's own real click).
+    private var checkViewClicks = 0
+
+    /// What can't be seen from a unit test, done as a person would and written to the log as
+    /// `[check] NAME: key=value …` lines, which tools/headset_check.py judges; Halliday quits at
+    /// its end. With `input`, a real click and real keys are posted through macOS, as a mouse
+    /// and a keyboard send them (issues #20 and #22: both only failed through the window
+    /// server); Halliday must then be the active app, and it holds the mouse for those seconds.
+    /// The keys are posted only while Halliday's own window has the keyboard: they can't land
+    /// in another program.
+    private func runHeadsetCheck(input: Bool) {
+        func observe(_ name: String, _ more: String = "") {
+            let w = window
+            log("[check] \(name): onHeadset=\(onHeadset) headsetWindow=\(w is HeadsetWindow) active=\(NSApp.isActive) "
+                + "locked=\(pointerLocked) key=\(w?.isKeyWindow == true) passesClicks=\(w?.ignoresMouseEvents == true)"
+                + " frame=\(Int(w?.frame.minX ?? 0)),\(Int(w?.frame.minY ?? 0)),\(Int(w?.frame.width ?? 0))x\(Int(w?.frame.height ?? 0))"
+                + (more.isEmpty ? "" : " " + more))
+        }
+        func at(_ seconds: Double, _ work: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+        log("[check] begin: input=\(input)")
+        at(5) { [self] in
+            observe("start")
+            log("[check] screens: window=\(window?.frame ?? .zero) screens=\(NSScreen.screens.map { "\($0.frame)@\($0.backingScaleFactor)" })")
+            // Only with the mouse locked to Halliday: free, the click would land wherever the
+            // person's own cursor is.
+            guard input, NSApp.isActive, pointerLocked, let spot = CGEvent(source: nil)?.location else { return }
+            // The pointer at nothing: the click is to be taken by Halliday, not to press a control.
+            InputState.shared.aim(SIMD3(0, 0.66, -0.75))
+            let before = checkViewClicks
+            // What the window server has under the cursor, front to back: Halliday's own windows
+            // by their level, anything else unnamed.
+            let own = ProcessInfo.processInfo.processIdentifier
+            let under = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                .filter { info in
+                    guard let b = info[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+                    return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(spot)
+                }
+                .prefix(6).map { info -> String in
+                    let mine = (info[kCGWindowOwnerPID as String] as? Int32) == own
+                    return "\(mine ? "halliday" : "other")@\(info[kCGWindowLayer as String] as? Int ?? 0)"
+                }
+            log("[check] cursor: at=\(Int(spot.x)),\(Int(spot.y)) centre=\(view?.globalCenter.map { "\(Int($0.x)),\(Int($0.y))" } ?? "none") under=\(under.joined(separator: ">"))")
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: spot, mouseButton: .left)?
+                    .post(tap: .cghidEventTap)
+            }
+            at(1.5) { [self] in observe("click", "taken=\(checkViewClicks - before)") }
+        }
+        at(8) { [self] in
+            if !launcherOpen { toggleLauncher() }
+            at(1) { [self] in
+                let canType = input && NSApp.isActive && window?.isKeyWindow == true && launcherOpen
+                if canType {
+                    for unit in "hal".utf16 {
+                        for down in [true, false] {
+                            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+                            event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [unit])
+                            event.flags = []
+                            event.post(tap: .cghidEventTap)
+                        }
+                    }
+                }
+                at(1) { [self] in
+                    observe("typing", "launcher=\(launcherOpen) posted=\(canType) text=\(launcher?.searchText ?? "")")
+                    closeOverlays()
+                    launcherOpen = false
+                }
+            }
+        }
+        at(11) { [self] in
+            recenterUI()
+            at(0.5) { [self] in observe("recenter", "launcher=\(launcherOpen)") }
+        }
+        // Long enough for two of the frame lines (every 600 frames) after the script.
+        at(17) { [self] in
+            log("[check] done")
+            pointerEngaged = false
+            setPointerLock(false)
+            NSApp.terminate(nil)
         }
     }
 
@@ -3447,6 +3538,7 @@ if !open, passthroughForVideo {
     @discardableResult
     func clickedInView(rightButton: Bool, at spot: CGPoint? = nil,
                        source: ControllerPointerPolicy.ClickSource = .desktopMouse) -> Bool {
+        if source == .desktopMouse { checkViewClicks += 1 }
         // A free mouse: the click captures it. In the desktop view the picture is undistorted, so the
         // spot that was clicked is a known direction: the pointer goes there and the click counts,
         // as the user expects. In the headset view the first click only captures.
@@ -3937,6 +4029,19 @@ if !open, passthroughForVideo {
     private var screensObserver: NSObjectProtocol?
 
     /// The headset's display, if macOS shows one now.
+    /// After a change of the Mac's displays: the headset's window back on the headset's display.
+    /// AppKit moves a window whose display left for a moment (a change of refresh rate, another
+    /// display arriving) onto the main screen, and nothing brought it back: the headset black,
+    /// Halliday's picture over the Mac's screen, and the locked cursor over the bare desktop of
+    /// the headset's display, where the first click made another program active.
+    private func keepHeadsetWindowOnItsDisplay() {
+        guard onHeadset, let headsetWindow, window === headsetWindow, let screen = headsetDisplayNow,
+              headsetWindow.frame != screen.frame else { return }
+        log("[display] the headset's window was moved to \(headsetWindow.frame): back on \(screen.frame)")
+        headsetWindow.setFrame(screen.frame, display: true)
+        if pointerLocked { setPointerLock(true, force: true) }
+    }
+
     private var headsetDisplayNow: NSScreen? {
         NSScreen.screens.first { $0.convertRectToBacking($0.frame).size == headsetPanelPixels }
     }

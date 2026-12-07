@@ -84,6 +84,14 @@ enum LogPrivacy {
     /// At launch, before anything is written: Halliday's output to its log file (the one before
     /// kept beside it), or, with logs off, nowhere. Only when there is no terminal to print to.
     static func startLog() {
+        // Debug: --log-file PATH writes this run's log there and leaves the real logs alone
+        // (the headset check: a test run must not replace a session's log).
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--log-file"), i + 1 < args.count {
+            freopen(args[i + 1], "w", stdout)
+            freopen(args[i + 1], "a", stderr)
+            return
+        }
         guard isatty(STDOUT_FILENO) == 0 else { return }
         let fm = FileManager.default
         if logsOn {

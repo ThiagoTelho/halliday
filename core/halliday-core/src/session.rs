@@ -809,16 +809,32 @@ mod tests {
 
     #[test]
     fn replay_drives_the_tracker_and_ends() {
-        let path = recording(150);
+        // Waits for what it checks, never a fixed sleep: on a busy machine (CI's runner, the
+        // other tests beside it) the replay's thread delivered no pose within 100 ms, and the
+        // test failed with nothing wrong.
+        let wait_for = |what: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while !what() && std::time::Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+            what()
+        };
+        let path = recording(400);
         let s = Session::replay(&path, false).unwrap();
         assert_eq!(s.link_state(), LinkState::Replaying);
-        thread::sleep(Duration::from_millis(100));
-        let pose = s.predict(host_time_ns()).expect("pose while replaying");
+        let pose = std::cell::Cell::new(None);
+        assert!(
+            wait_for(&|| {
+                pose.set(s.predict(host_time_ns()));
+                pose.get().is_some() || s.link_state() == LinkState::Ended
+            }),
+            "neither a pose nor the recording's end"
+        );
+        let pose = pose.get().expect("pose while replaying");
         assert!(pose.predicted);
         assert_eq!(s.status().ipd_mm, 64);
         assert_eq!(s.calibration(), DistortionCalibration::FALLBACK);
-        thread::sleep(Duration::from_millis(250));
-        assert_eq!(s.link_state(), LinkState::Ended);
+        assert!(wait_for(&|| s.link_state() == LinkState::Ended));
         drop(s);
         let _ = std::fs::remove_file(path);
     }

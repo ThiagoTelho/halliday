@@ -1,0 +1,57 @@
+name: Something doesn't work
+description: A fault in Halliday, with what is needed to find it
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Please don't name the games or apps you run, and attach no screenshot of your desktop or camera pictures: describe an app by what it is (for instance "a Unity game, OpenGL ES").
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps from starting Halliday to the fault, as exactly as you can.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - In the headset
+        - In the window on the Mac's screen (no headset)
+        - In the companion window
+        - Installing or updating
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: What you were using
+      multiple: true
+      options:
+        - Sense controllers
+        - Mouse
+        - Trackpad
+        - The Mac's keyboard
+  - type: input
+    id: version
+    attributes:
+      label: Halliday's version
+      description: Halliday menu > About Halliday, or the companion's Overview.
+      placeholder: 0.1.4
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS
+      placeholder: MacBook Pro M2 Pro, macOS 15.2
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: |
+        Right after the fault, before starting Halliday again, attach `~/Library/Logs/Halliday.log` (in Finder: Go > Go to Folder). Halliday replaces app names in it with "Game N" unless you turned that off in the companion; read it over before you attach it.

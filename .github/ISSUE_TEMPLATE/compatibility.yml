@@ -1,0 +1,55 @@
+name: A game or an app
+description: How a Windows VR game or a Quest app runs in Halliday
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports like this are how compatibility grows. **Please don't name the game or app**: what helps is what it is made with. Nothing in Halliday is written for one title, so a fix has to come from the kind of app it is.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Windows VR game (OpenVR / SteamVR)
+        - Windows VR game (OpenXR)
+        - Quest app (.apk)
+        - WebXR page
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and graphics, if you know them
+      description: For a Quest app, Halliday's log says how it draws; for a Windows game, the runtime's log does.
+      placeholder: Unity 2021, Vulkan
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far it gets
+      options:
+        - Plays well
+        - Plays, with faults
+        - Shows its picture but can't be played
+        - Starts but shows nothing
+        - Doesn't start
+    validations:
+      required: true
+  - type: textarea
+    id: faults
+    attributes:
+      label: What is wrong, if anything
+      description: Picture (colours, missing surfaces, one eye), controllers (which buttons, where the hands are), sound, frame rate.
+  - type: input
+    id: version
+    attributes:
+      label: Halliday's version, Mac and macOS
+      placeholder: 0.1.4, Mac mini M4, macOS 15.2
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Logs
+      description: |
+        `~/Library/Logs/Halliday.log` from that run. For a Quest app also its `latest.log` (the companion's Apps section, "Show files"). App names are replaced with "Game N" in both; read them over before you attach them.
