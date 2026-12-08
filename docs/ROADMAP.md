@@ -541,6 +541,26 @@ the one after (the first in which a fast song was playable, by the person playin
   session: the app found the hands in 93.4 and 92.2 % of exposures, its replay in 92.8 and
   93.6; one exposure dropped in 16 000.
 
+- *Hands lost with their lights in view, looked into and not solved* (2026-12-08, six
+  sessions). Of the exposures without a fix, a third hold four or more unused spots in both
+  bottom cameras, and two thirds of those give five or more stereo points: the solver
+  proposes nothing because the orientation it is given is out. The cameras' lean drifts
+  smoothly, a degree an exposure, to 20 and 35 degrees over a second mid-swing and back,
+  with close fits of 15 to 25 LEDs all the way: it is the controller's own orientation that
+  is out, not the fits. Ruled out as its cause: a time offset between reports and exposures
+  (about 5 ms fits best and explains 3 degrees), where the hand is in view (nothing), and a
+  gyroscope scale or axis error (over 0.2 to 0.5 s the turn the cameras see and the turn
+  the reports tell differ by 4 to 8 degrees, and no one matrix between them holds from one
+  session or span to the next). What is left is what the reports miss between two of them,
+  15 ms apart. Its mean is not zero: 4 to 9 degrees about the room's x in every session,
+  a constant not yet placed (the cameras' pitch, or the LEDs' frame against the IMU's).
+  Two remedies tried and not kept: fits with the lean pushed 12 degrees each way took wrong
+  fits (one hand from 93.5 % found to 72); the pose from the stereo points alone, three
+  points matched to three LEDs by their distances and voted on by the rest, proposed in 35
+  of 1 460 exposures (each a fit of 18 to 33 LEDs under 1.5 px) and moved the found rate by
+  less than its noise, with any tolerance: the points of a lost hand are too few or too
+  smeared to pair. More reports a second is the remedy that addresses the cause.
+
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
 camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the
 lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
