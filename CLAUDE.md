@@ -318,7 +318,10 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   found rate and a little coarser (pose error 1.0 cm median against 0.7; the bottom lens model
   at half size was refitted and is right, the loss is the 512 x 508 pictures). Where this file
   says mode 0x10 is the default, that is now the default with passthrough on. The switch
-  itself is not yet worn.
+  was worn the same day (instant, as the wearer saw it). In mode 4 an exposure's top pictures
+  arrive a few milliseconds after its bottom ones: `trackHands` waits for them up to 12 ms
+  (`CameraModePolicy.ready`); solved at once, nine exposures in ten went without their top
+  cameras (live 67 and 69 % found where the replay found 75 and 78). That wait is not yet worn.
 - The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
   touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
   Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a

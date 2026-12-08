@@ -480,7 +480,10 @@ four cameras a little coarser (a pose 1.0 / 2.7–3.1 / 5.7–6.0 cm from where 
 saw the hand, against 0.6–0.7 / 2.0–2.3 / 4.2–5.0); refitting the bottom lenses in mode 4
 changed nothing (0.48 px left over before and after), so that is the pictures' size. Halliday
 now asks for mode 4 while passthrough is off and mode 0x10 while it is on
-(`CameraModePolicy`); the switch is not yet worn. Next there: finer centres for the LEDs'
+(`CameraModePolicy`); worn the same day, the switch is instant as the wearer sees it. Live,
+mode 4 had been solving nine exposures in ten without their top pictures, which arrive a few
+milliseconds after the bottom ones (67 and 69 % found live where the replay of the same
+capture found 75 and 78): the solve now waits for them, up to 12 ms; that is not yet worn. Next there: finer centres for the LEDs'
 spots in mode 4 (they come out near whole pixels).
 
 **An adapter of their own (2026-12-08, docs/sense-adapter.md).** The largest single gain so

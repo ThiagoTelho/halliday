@@ -1455,6 +1455,8 @@ if !open, passthroughForVideo {
     private var cameraModeActive: Int?
     /// What the newest exposure's pictures are, from their own size.
     private var handGeometry = CameraModePolicy.Geometry()
+    /// The exposure whose top pictures are being waited for, and since when.
+    private var handExposureWaiting: (counter: Int, sinceNs: Int64)?
     /// Camera mode 0x10 for the controllers and passthrough: the bottom cameras' raw fisheye
     /// pictures (about 170° across together, where modes 1 and 3 send rectified crops of 82°),
     /// without the top cameras. Their lens model is the core's `PSVR2_BOTTOM_FISHEYE`. The
@@ -1682,12 +1684,19 @@ if !open, passthroughForVideo {
             handExposure = -1
         }
         let nowNs = hostTimeNs()
-        if let l = headset.cameraView(0), let r = headset.cameraView(1), l.counter == r.counter {
+        snapshot: if let l = headset.cameraView(0), let r = headset.cameraView(1), l.counter == r.counter {
             if l.counter < handExposure { discardHandTrackingWork() }
             if l.counter != handExposure, l.exposureHostNs != 0,
                let head = headset.predict(atHostNs: l.exposureHostNs) {
+                // Mode 4's top pictures come a few milliseconds after the bottom ones.
+                let geometry = CameraModePolicy.geometry(viewWidth: l.width)
+                if handExposureWaiting?.counter != l.counter { handExposureWaiting = (l.counter, nowNs) }
+                guard CameraModePolicy.ready(fourFisheyes: geometry.fourFisheyes, bottomCounter: l.counter,
+                        topCounters: [2, 3].map { headset.cameraView($0)?.counter },
+                        waitedNs: nowNs - (handExposureWaiting?.sinceNs ?? nowNs)) else { break snapshot }
+                handExposureWaiting = nil
                 handExposure = l.counter
-                handGeometry = CameraModePolicy.geometry(viewWidth: l.width)
+                handGeometry = geometry
                 handExposures += 1
                 sweepSeen.exposures += 1
                 sweepSeen.spots += l.spots.filter { $0.area >= 4 && $0.area <= 400 }.count

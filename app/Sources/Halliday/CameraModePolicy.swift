@@ -34,6 +34,22 @@ enum CameraModePolicy {
         var fourFisheyes = false
     }
 
+    /// How long an exposure's bottom pictures wait for its top ones before the hands are
+    /// looked for without them.
+    static let topWaitNs: Int64 = 12_000_000
+
+    /// Whether an exposure can be given to the tracker now. In mode 4 an exposure comes as two
+    /// transfers, the bottom pair's pictures and then the top pair's a few milliseconds later:
+    /// solved at the first, nine exposures in ten went without their top cameras (measured
+    /// 2026-12-08: hands found live in 67 and 69 % of a capture whose replay, with all four,
+    /// found them in 75 and 78 %). So the bottom pair waits for the top pair of the same
+    /// exposure, but not for long: the next exposure is 16.7 ms away.
+    static func ready(fourFisheyes: Bool, bottomCounter: Int, topCounters: [Int?], waitedNs: Int64) -> Bool {
+        guard fourFisheyes else { return true }
+        if topCounters.count == 2, topCounters.allSatisfy({ $0 == bottomCounter }) { return true }
+        return waitedNs >= topWaitNs
+    }
+
     /// From the picture itself, not from the mode asked for: around a change of mode the
     /// pictures of the old one still arrive for a moment, and a tracker told the wrong
     /// geometry puts a hand anywhere. A bottom view is about 1000 pixels wide in mode 0x10,

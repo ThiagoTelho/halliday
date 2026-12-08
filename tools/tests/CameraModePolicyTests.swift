@@ -31,6 +31,15 @@ import Foundation
         check(P.geometry(viewWidth: 640) == .init(), "the cropped modes' pictures")
         check(P.geometry(viewWidth: 0) == .init(), "no picture yet")
 
+        // Mode 4: an exposure's top pictures arrive after its bottom ones. Solved at once,
+        // nine exposures in ten went without their top cameras.
+        check(P.ready(fourFisheyes: false, bottomCounter: 7, topCounters: [nil, nil], waitedNs: 0), "two cameras: nothing to wait for")
+        check(!P.ready(fourFisheyes: true, bottomCounter: 7, topCounters: [6, 6], waitedNs: 0), "four: the top pair is still the exposure before")
+        check(!P.ready(fourFisheyes: true, bottomCounter: 7, topCounters: [7, 6], waitedNs: 4_000_000), "four: one top picture is not both")
+        check(!P.ready(fourFisheyes: true, bottomCounter: 7, topCounters: [nil, nil], waitedNs: 4_000_000), "four: no top picture yet")
+        check(P.ready(fourFisheyes: true, bottomCounter: 7, topCounters: [7, 7], waitedNs: 0), "four: all there")
+        check(P.ready(fourFisheyes: true, bottomCounter: 7, topCounters: [6, 6], waitedNs: 12_000_000), "four: not waited for past 12 ms")
+
         if failures > 0 { exit(1) }
         print("camera mode policy: all passed")
     }
