@@ -105,6 +105,13 @@ final class Settings {
     }
 
     /// Keep the prior exposure-clock path available as an immediate rollback.
+    /// Makes up for the controllers' reports coming only 66 times a second over the Mac's
+    /// Bluetooth: the turn between two reports follows a curve, and what the cameras see of a
+    /// controller's orientation is taken at once after a fast swing. Off for a link fast
+    /// enough to need neither.
+    var senseMotionCompensation: Bool {
+        didSet { defaults.set(senseMotionCompensation, forKey: "senseMotionCompensation"); changed() }
+    }
     var senseLEDFeedback: Bool {
         didSet { defaults.set(senseLEDFeedback, forKey: "senseLEDFeedback"); changed() }
     }
@@ -263,6 +270,7 @@ final class Settings {
     init(defaults: UserDefaults) {
         self.defaults = defaults
         senseLEDFeedback = defaults.object(forKey: "senseLEDFeedback") as? Bool ?? true
+        senseMotionCompensation = defaults.object(forKey: "senseMotionCompensation") as? Bool ?? true
         gameFSREnabled = defaults.bool(forKey: "gameFSREnabled")
         gameCropEnabled = defaults.bool(forKey: "gameCropEnabled")
         gameCropHorizontal = Self.validGameCrop((defaults.object(forKey: "gameCropHorizontal") as? NSNumber)?.floatValue ?? 0.85, fallback: 0.85)

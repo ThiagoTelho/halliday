@@ -1759,10 +1759,13 @@ if !open, passthroughForVideo {
                 if Settings.shared.senseLEDFeedback {
                     sense.confirmLEDVisibility(hand, counter: Int64(frame.counter), exposureHostNs: frame.exposureHostNs)
                 }
+                // How much of it: eased while close, whole once far (a swing turned further
+                // than the controller's reports told).
+                let correction = CameraOrientationCorrection(compensates: Settings.shared.senseMotionCompensation)
                 var heading = fix.heading
                 if let before = seenHeading[hand] {
                     let step = atan2(sin(heading - before), cos(heading - before))
-                    heading = before + step * 0.2
+                    heading = before + step * correction.headingWeight(difference: step)
                 }
                 seenHeading[hand] = heading
                 sense.setRoomYaw(hand, heading)
@@ -1770,7 +1773,8 @@ if !open, passthroughForVideo {
                 // The lean too (solved from eight sightings on, held near its running value).
                 let lean = SIMD3<Float>(fix.tilt.x, 0, fix.tilt.y)
                 let before = leanSeen[hand].map { CACurrentMediaTime() - $0.time < 0.5 ? $0.turn : .zero } ?? .zero
-                leanSeen[hand] = (simd_mix(before, lean, SIMD3(repeating: 0.3)), CACurrentMediaTime())
+                let part = correction.leanWeight(difference: simd_length(lean - before))
+                leanSeen[hand] = (simd_mix(before, lean, SIMD3(repeating: part)), CACurrentMediaTime())
             }
             if HandCapture.shared.isOn {
                 HandCapture.shared.write(HandCaptureFormat.fix(hand: hand.name, exposureNs: frame.exposureHostNs,
@@ -3020,6 +3024,7 @@ if !open, passthroughForVideo {
         let s = Settings.shared
         updatePerformanceHUD()
         sense.setLEDFeedbackEnabled(s.senseLEDFeedback)
+        sense.setMotionCompensation(s.senseMotionCompensation)
         sense.setHapticsFocused(game?.isPresenting != true || game?.controllerHapticsFocused == true)
         renderer?.prepareSpacewarpIfEnabled()
         Motion.reduced = s.reduceMotion

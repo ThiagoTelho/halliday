@@ -198,6 +198,17 @@ final class SenseControllers: @unchecked Sendable {
         if !focused { stopAllVibration() }
     }
 
+    /// Whether a controller's turn between two reports follows the curve through three
+    /// (`Settings.senseMotionCompensation`), for the controllers connected and those to come.
+    func setMotionCompensation(_ on: Bool) {
+        lock.lock()
+        motionCompensation = on
+        let targets = Array(devices.values)
+        lock.unlock()
+        for target in targets { halliday_sense_set_reconstruction(target.core, on) }
+    }
+    private var motionCompensation = true
+
     func setLEDFeedbackEnabled(_ enabled: Bool) {
         lock.lock()
         guard ledFeedbackEnabled != enabled else { lock.unlock(); return }
@@ -529,6 +540,7 @@ final class SenseControllers: @unchecked Sendable {
             self.hapticScheduler.connect(hand: hand.rawValue, generation: generation, bluetooth: d.bluetooth)
             self.scheduleOutputTimer()
         }
+        halliday_sense_set_reconstruction(d.core, motionCompensation)
         devices[hand] = d
         lock.unlock()
         log("[sense] \(hand.name) controller connected (\(transport)), IMU calibration pending")
@@ -608,9 +620,25 @@ final class SenseControllers: @unchecked Sendable {
     // --- `halliday --sense-probe [SECONDS]` ---
 
     /// Prints what the controllers send, a line a second each, for `seconds`: no window.
-    static func probe(seconds: Double, ledPhase: UInt8? = nil, ledCycle: Double = 1.0 / 60) {
+    /// `--polling`: the report that asks for more reports a second, sent again with other
+    /// numbers every five seconds, to see what the controllers and this Mac agree to.
+    func tryPolling(_ first: UInt16, _ second: UInt16) {
+        lock.lock()
+        let targets = Array(devices.values)
+        lock.unlock()
+        for target in targets {
+            var report = [UInt8](repeating: 0, count: 48)
+            halliday_sense_polling_report_with(&report, first, second)
+            let result = IOHIDDeviceSetReport(target.device, kIOHIDReportTypeFeature, 0x08, report, report.count)
+            log(String(format: "[sense] %@: polling %d / %d asked (0x%08x)", target.hand.name, Int(first), Int(second), result))
+        }
+    }
+
+    static func probe(seconds: Double, ledPhase: UInt8? = nil, ledCycle: Double = 1.0 / 60, polling: Bool = false) {
         let sense = SenseControllers()
         sense.start()
+        var pollingTries: [(UInt16, UInt16)] = polling ? [(12, 2), (6, 2), (6, 1), (4, 1), (2, 1), (24, 2), (12, 2)] : []
+        var nextPolling = Date().addingTimeInterval(6)
         var ledsTaken = -1
         let names: [(Buttons, String)] = [(.trigger, "trigger"), (.grip, "grip"), (.stick, "stick"), (.ps, "PS"), (.menu, "menu"),
                                           (.lower, "lower"), (.upper, "upper"), (.triggerTouch, "trigger-touch"), (.gripTouch, "grip-touch"),
@@ -635,6 +663,11 @@ final class SenseControllers: @unchecked Sendable {
                     seen[hand, default: []].formUnion(fresh)
                     log("[sense] \(hand.name): first " + names.filter { fresh.contains($0.0) }.map(\.1).joined(separator: ", "))
                 }
+            }
+            if !pollingTries.isEmpty, Date() >= nextPolling {
+                let (first, second) = pollingTries.removeFirst()
+                sense.tryPolling(first, second)
+                nextPolling = Date().addingTimeInterval(5)
             }
             guard Date() >= nextLine else { continue }
             nextLine = nextLine.addingTimeInterval(1)

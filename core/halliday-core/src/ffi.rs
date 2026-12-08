@@ -617,6 +617,20 @@ pub unsafe extern "C" fn halliday_sense_polling_report(out: *mut u8) {
     unsafe { std::ptr::copy_nonoverlapping(report.as_ptr(), out, report.len()) };
 }
 
+/// The polling report with other numbers, for `--sense-probe --polling`.
+///
+/// # Safety
+/// `out` must be null or writable for 48 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_sense_polling_report_with(out: *mut u8, first: u16, second: u16) {
+    if out.is_null() {
+        return;
+    }
+    let report = crate::sense::polling_rate_report_with(first, second);
+    // SAFETY: checked for null; the caller guarantees 48 writable bytes.
+    unsafe { std::ptr::copy_nonoverlapping(report.as_ptr(), out, report.len()) };
+}
+
 /// Writes the 78-byte Bluetooth output report (id 0x31 first) that sets a controller's tracking
 /// LEDs: `phase` 1 blinks (a pulse of `period_id` × 50 µs every `cycle_length` thirds of a
 /// nanosecond, its middle at `cycle_position` on the controller's clock, thirds of a
@@ -742,6 +756,22 @@ pub unsafe extern "C" fn halliday_sense_room_yaw(sense: *const HallidaySense, ya
     // SAFETY: checked for null.
     if let Ok(mut c) = unsafe { &*sense }.0.lock() {
         c.set_room_yaw(yaw);
+    }
+}
+
+/// Whether the controller's turn between two reports follows the curve through three (on at
+/// first) or the straight line between two.
+///
+/// # Safety
+/// `sense` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_sense_set_reconstruction(sense: *const HallidaySense, on: bool) {
+    if sense.is_null() {
+        return;
+    }
+    // SAFETY: checked for null.
+    if let Ok(mut c) = unsafe { &*sense }.0.lock() {
+        c.set_reconstruction(on);
     }
 }
 

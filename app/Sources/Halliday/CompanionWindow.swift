@@ -934,6 +934,9 @@ private struct TrackingPane: View {
     var body: some View {
         CompanionCard(title: "PS VR2 tracking") {
             Toggle("LED sync feedback", isOn: model.setting(\.senseLEDFeedback)).toggleStyle(.switch)
+            Toggle("Controller motion compensation", isOn: model.setting(\.senseMotionCompensation)).toggleStyle(.switch)
+            Text("Fills in a controller's motion between its Bluetooth reports and follows the cameras at once after a fast swing.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         let ms = model.status.predictionMs
         CompanionCard(title: "Prediction") {

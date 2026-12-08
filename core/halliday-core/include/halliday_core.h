@@ -248,6 +248,7 @@ bool halliday_sense_state_timed(const HallidaySense *sense, HallidaySenseState *
 bool halliday_sense_orientation_at(const HallidaySense *sense, int64_t exposure_host_ns, float *out);
 /* Writes the 48-byte feature report (id 0x08) that asks for about 133 reports a second, not 60. */
 void halliday_sense_polling_report(uint8_t *out);
+void halliday_sense_polling_report_with(uint8_t *out, uint16_t first, uint16_t second);
 /* Writes the 78-byte Bluetooth output report (id 0x31) that sets the tracking LEDs: phase 1
  * blinks (a pulse of period_id x 50 us every cycle_length thirds of a nanosecond, its middle at
  * cycle_position on the controller's clock, thirds of a microsecond), 5 is off. sequence and
@@ -271,6 +272,8 @@ void halliday_sense_recenter(const HallidaySense *sense, float yaw);
  * controller's own heading, without which only the fixes are used. A null position in
  * place_fix forgets the place. halliday_sense_place writes three floats each and returns false
  * when the controller wasn't seen lately. */
+/* Whether the turn between two reports follows the curve through three (on at first). */
+void halliday_sense_set_reconstruction(const HallidaySense *sense, bool on);
 void halliday_sense_room_yaw(const HallidaySense *sense, float yaw);
 void halliday_sense_place_fix(const HallidaySense *sense, int64_t host_ns, const float *position);
 bool halliday_sense_place(const HallidaySense *sense, int64_t host_ns, float *position, float *velocity);
