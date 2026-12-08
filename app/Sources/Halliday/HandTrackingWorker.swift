@@ -1,7 +1,10 @@
 import Foundation
 import CHallidayCore
 
-/// A serial optical solver with one replaceable pending exposure. No headset/HID methods run
+/// A serial optical solver with a short line of pending exposures (`Core.backlog`: the newest
+/// two, in order). It held one, replaced by each newer: an exposure that had waited for a
+/// controller's report was then ready in the same turn as the one after it, and was never
+/// solved, one exposure in twenty in play (2026-12-08). No headset/HID methods run
 /// here; callers submit immutable camera/pose snapshots and apply results on their own actor.
 final class HandTrackingWorker: @unchecked Sendable {
     struct Spot: Sendable {
@@ -99,7 +102,10 @@ final class HandTrackingWorker: @unchecked Sendable {
         private let solver: Solver
         private let onOutput: @Sendable (Output) -> Void
         // All fields below are accessed under lock, except solverGeneration (queue only).
-        private var pending: Request?
+        /// How many exposures may wait for the solver: one that waited for its controller's
+        /// report and the one after it. Older ones go: a solver that fell behind catches up.
+        static let backlog = 2
+        private var pending: [Request] = []
         private var generation: UInt64 = 0
         private var scheduled = false
         private var closed = false
@@ -124,9 +130,11 @@ final class HandTrackingWorker: @unchecked Sendable {
             // Geometry belongs to a result's generation, even before solving.
             // A completed old result queued on another actor must also expire.
             nextGeometry.retainKnownGeneration(from: geometry)
-            if let geometry, nextGeometry.changes(from: geometry) { generation &+= 1 }
+            // Exposures of the geometry before are no longer wanted.
+            if let geometry, nextGeometry.changes(from: geometry) { generation &+= 1; pending.removeAll() }
             geometry = nextGeometry
-            pending = Request(frame: frame, generation: generation)
+            pending.append(Request(frame: frame, generation: generation))
+            if pending.count > Self.backlog { pending.removeFirst(pending.count - Self.backlog) }
             let start = !scheduled
             scheduled = true
             lock.unlock()
@@ -136,7 +144,7 @@ final class HandTrackingWorker: @unchecked Sendable {
             lock.lock()
             guard !closed else { lock.unlock(); return }
             generation &+= 1
-            pending = nil
+            pending.removeAll()
             geometry = nil
             let start = !scheduled
             scheduled = true
@@ -148,7 +156,7 @@ final class HandTrackingWorker: @unchecked Sendable {
             guard !closed else { lock.unlock(); return }
             closed = true
             generation &+= 1
-            pending = nil
+            pending.removeAll()
             let start = !scheduled
             scheduled = true
             lock.unlock()
@@ -164,8 +172,7 @@ final class HandTrackingWorker: @unchecked Sendable {
                 lock.lock()
                 let ending = closed
                 let currentGeneration = generation
-                let request = pending
-                pending = nil
+                let request = pending.isEmpty ? nil : pending.removeFirst()
                 if ending || request == nil { scheduled = false }
                 lock.unlock()
                 if ending { solver.close(); return }
@@ -284,27 +291,27 @@ struct HandExposureStaging {
         }
     }
     mutating func ready(nowNs: Int64, orientation: (Int, Int64) -> SIMD4<Float>?) -> HandTrackingWorker.Frame? {
-        var complete: Int?
-        var expired: Int?
         for i in pending.indices {
-            var have = Set(pending[i].frame.handOrientations.map(\.index))
+            let have = Set(pending[i].frame.handOrientations.map(\.index))
             for hand in pending[i].expected.subtracting(have).sorted() {
                 if let q = orientation(hand, pending[i].frame.exposureHostNs) {
-                    pending[i].frame.handOrientations.append(.init(index: hand, orientation: q)); have.insert(hand)
+                    pending[i].frame.handOrientations.append(.init(index: hand, orientation: q))
                     diagnostics.recovered[hand] += 1
                 }
             }
-            let elapsed = nowNs.subtractingReportingOverflow(pending[i].receivedNs)
-            let timedOut = !elapsed.overflow && elapsed.partialValue >= Self.maximumWaitNs
-            if pending[i].expected.isSubset(of: have) { complete = i }
-            else if timedOut { expired = i }
         }
-        let chosen = complete ?? expired
-        guard let chosen else { return nil }
-        let frame = pending[chosen].frame
-        let have = Set(frame.handOrientations.map(\.index))
-        for hand in pending[chosen].expected.subtracting(have) { diagnostics.expired[hand] += 1 }
-        pending.removeFirst(chosen + 1)
-        return frame.handOrientations.isEmpty ? nil : frame
+        // The oldest first, and only it: exposures are solved in order, none passed over.
+        // (The newest complete one was taken and those before it dropped: an exposure that
+        // waited for a report became complete in the same turn as the next, and was lost.)
+        while let first = pending.first {
+            let have = Set(first.frame.handOrientations.map(\.index))
+            let elapsed = nowNs.subtractingReportingOverflow(first.receivedNs)
+            let timedOut = !elapsed.overflow && elapsed.partialValue >= Self.maximumWaitNs
+            guard first.expected.isSubset(of: have) || timedOut else { return nil }
+            for hand in first.expected.subtracting(have) { diagnostics.expired[hand] += 1 }
+            pending.removeFirst()
+            if !first.frame.handOrientations.isEmpty { return first.frame }
+        }
+        return nil
     }
 }

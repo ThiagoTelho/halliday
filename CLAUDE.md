@@ -321,7 +321,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   `hand_pair_ffi.rs`; a weak fit can no longer take the other controller's LEDs), a lost one is
   confirmed on a second exposure before it jumps, each controller's orientation is taken at the
   exposure's own time from a history of its device clock (`sense_orientation_history.rs`,
-  `SensePoseTimeline`), the camera work is a serial worker keeping the newest exposure
+  `SensePoseTimeline`), the camera work is a serial worker solving every exposure in order (the newest two may wait; an exposure that waited for a controller's report is no longer dropped for the one after it: `HandExposureStaging.ready` gives the oldest first, since 2026-12-08)
   (`HandTrackingWorker`), optional per-device camera profiles (`CameraTrackingProfiles`; generic
   geometry by default). Output to a controller is serialized and keeps the LEDs' programmed
   timing through vibration (`sense_output.rs`, `SenseOutputPolicy`, `SenseLEDProgramming`,

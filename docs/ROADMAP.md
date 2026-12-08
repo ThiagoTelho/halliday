@@ -530,8 +530,17 @@ the one after (the first in which a fast song was playable, by the person playin
   millimeter. A lost hand was already carried by the accelerometer
   for a quarter of a second and then brought to rest (`PlaceFilter`), not parked.
 
+- *Every exposure solved* (2026-12-08). The app found a hand 3 to 5 points less often than
+  the replay of the same session (90.8 and 91.7 % against 96.3 and 96.2 in the fifth). In
+  one exposure in nine a controller's report bracketing it had not arrived yet; it waited
+  (`HandExposureStaging`), and when the report came the exposure after it was ready in the
+  same turn, was taken, and the one that had waited was dropped, as the solver's worker
+  dropped all but the newest: 679 exposures of 14 000 without a fix for either hand, 450 of
+  them single. Now the oldest ready exposure goes first and every one is solved, the worker
+  holding the newest two in order (`HandTrackingWorker`). Not worn yet.
+
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
-camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the app finds a hand about 3 points less often than the replay of the same session; the
+camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the
 lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
 reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
 2 degrees); the camera numbers are one headset's (another's recording still needs its measured

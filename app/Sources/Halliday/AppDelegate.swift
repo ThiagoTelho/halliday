@@ -1702,10 +1702,15 @@ if !open, passthroughForVideo {
         }
         // Retry between camera arrivals too: a late Bluetooth bracket must be
         // attached to its original exposure, not silently erase this hand.
-        guard let ready = handExposureStaging.ready(nowNs: nowNs, orientation: { index, exposure in
+        // Every exposure that is ready, oldest first: one that waited for a report and the one
+        // after it are often ready in the same turn.
+        while let ready = handExposureStaging.ready(nowNs: nowNs, orientation: { index, exposure in
             guard let hand = SenseControllers.Hand(rawValue: index) else { return nil }
             return sense.orientation(hand, atHostNs: exposure)?.vector
-        }) else { return }
+        }) { submitHandExposure(ready) }
+    }
+
+    private func submitHandExposure(_ ready: HandTrackingWorker.Frame) {
         if handTrackingWorker == nil {
             handWorkerEpoch &+= 1
             let epoch = handWorkerEpoch

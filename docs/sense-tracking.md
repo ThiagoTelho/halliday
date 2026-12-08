@@ -10,7 +10,8 @@ image-processing modules.
 - Serialize controller output per connection. LED latch/timing is retained when
   vibration packets are sent; independent counters and retained device lifetimes
   prevent haptic traffic from disabling optical tracking.
-- Move optical solving to a serial worker with one replaceable pending exposure.
+- Move optical solving to a serial worker (since 2026-12-08 the newest two exposures may
+  wait, in order: one replaceable exposure lost every exposure that had waited for a report).
   Results keep the exposure's head pose/time. Reset, disconnect and geometry
   changes invalidate queued results without waiting on the display actor.
 - Improve cold acquisition, including confirmed one-camera hypotheses. Keep the
