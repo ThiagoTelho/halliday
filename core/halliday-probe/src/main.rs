@@ -97,6 +97,7 @@ fn main() -> ExitCode {
             Some(path) => hands(path, &args[2..]),
             None => Err("hands needs a file written by Halliday's --camera-dump".into()),
         },
+        Some("adapter") => adapter(&args[1..]),
         Some("reset") => reset(),
         Some("imu") => match args.get(1) {
             Some(path) => imu(path),
@@ -1117,6 +1118,143 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
 /// then saw the hand. The benchmark for what a game is told between and ahead of the fixes.
 /// `--no-lean`: the accelerometer turned into the room by the cameras' heading alone, not their
 /// lean too (as before 2026-12-08). `--tune KEY=VALUE,...`: the filter's numbers (`PlaceTuning`'s fields).
+/// `adapter [-s SECONDS] [--pair] [--firmware DIR] [--keys FILE] [--forget]`: the Sense
+/// controllers on a USB Bluetooth adapter of Halliday's own. Brings the adapter up, connects
+/// the controllers paired with it (PS pressed) or, with `--pair`, one in pairing mode, and
+/// prints each controller's reports a second and the gaps between them.
+fn adapter(args: &[String]) -> Result<(), Error> {
+    use halliday_core::adapter::host::{Hand, Note};
+    use halliday_core::adapter::usb::Adapter;
+    use std::sync::{Arc, Mutex};
+
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let seconds: f64 = value("-s").and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let pair = args.iter().any(|a| a == "--pair");
+    let keys =
+        std::path::PathBuf::from(value("--keys").unwrap_or_else(|| "adapter-keys.txt".into()));
+    let firmware = value("--firmware").map(std::path::PathBuf::from);
+    let read = |name: &str| {
+        firmware
+            .as_ref()
+            .and_then(|d| std::fs::read(d.join(name)).ok())
+    };
+
+    #[derive(Default)]
+    struct Seen {
+        count: [u32; 2],
+        holes: [u32; 2],
+        longest: [i64; 2],
+        last: [i64; 2],
+        full: [u32; 2],
+        notes: Vec<Note>,
+    }
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let sink = seen.clone();
+    let adapter = Adapter::open(
+        Some(keys),
+        read("rtl8761bu_fw.bin"),
+        read("rtl8761bu_config.bin"),
+        Box::new(move |note, now| {
+            let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
+            match note {
+                Note::Report { hand, bytes } => {
+                    let h = hand.index();
+                    if s.last[h] != 0 {
+                        let gap = now - s.last[h];
+                        s.longest[h] = s.longest[h].max(gap);
+                        if gap > 15_000_000 {
+                            s.holes[h] += 1;
+                        }
+                    }
+                    s.last[h] = now;
+                    s.count[h] += 1;
+                    if bytes.first() == Some(&0x31) {
+                        s.full[h] += 1;
+                    }
+                }
+                other => s.notes.push(other),
+            }
+        }),
+    )?;
+    if args.iter().any(|a| a == "--forget") {
+        for (address, name) in adapter.paired() {
+            println!("forgetting {name}");
+            adapter.forget(&address);
+        }
+    }
+    adapter.set_pairing(pair);
+    let start = std::time::Instant::now();
+    let mut line = 0;
+    let mut ending = false;
+    while !ending {
+        // One more turn after the adapter failed, for its last notes.
+        ending = start.elapsed().as_secs_f64() >= seconds || !adapter.alive();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let notes = std::mem::take(&mut seen.lock().unwrap_or_else(|e| e.into_inner()).notes);
+        for note in notes {
+            match note {
+                Note::Ready { firmware, .. } => println!(
+                    "adapter up{}; press PS on a paired controller{}",
+                    if firmware {
+                        ", its firmware loaded"
+                    } else {
+                        ""
+                    },
+                    if pair {
+                        ", or put one in pairing mode"
+                    } else {
+                        " (--pair for a new one)"
+                    }
+                ),
+                Note::Connected { hand, .. } => {
+                    println!("{hand:?} connected");
+                    // Reading the calibration switches a controller to its full reports.
+                    adapter.get_feature(hand, 0x05, 64);
+                }
+                Note::Disconnected { hand } => println!("{hand:?} disconnected"),
+                Note::Feature { hand, bytes } => println!(
+                    "{hand:?}: feature report {:#04x}, {} bytes",
+                    bytes[0],
+                    bytes.len()
+                ),
+                Note::Pairing { .. } => println!("a controller in pairing mode: pairing it"),
+                Note::KeysChanged => println!("the paired controllers were saved"),
+                Note::Failed(why) => println!("the adapter failed: {why}"),
+                Note::Log(text) => println!("  {text}"),
+                Note::Report { .. } => {}
+            }
+        }
+        let second = start.elapsed().as_secs();
+        if second > line {
+            line = second;
+            let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+            let mut parts = Vec::new();
+            for hand in [Hand::Left, Hand::Right] {
+                let h = hand.index();
+                if s.count[h] > 0 {
+                    parts.push(format!(
+                        "{hand:?} {:4}/s ({} full), {:2} holes over 15 ms, longest gap {:5.1} ms",
+                        s.count[h],
+                        s.full[h],
+                        s.holes[h],
+                        s.longest[h] as f64 / 1e6
+                    ));
+                }
+                (s.count[h], s.holes[h], s.longest[h], s.full[h]) = (0, 0, 0, 0);
+            }
+            if !parts.is_empty() {
+                println!("{:3}  {}", second, parts.join("   "));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn hands_place(path: &str, args: &[String]) -> Result<(), Error> {
     use halliday_core::math::Quat;
     use halliday_core::tracking::place::{PlaceFilter, PlaceTuning};

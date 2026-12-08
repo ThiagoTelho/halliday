@@ -304,6 +304,22 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   sandbox (`arch -x86_64 env DYLD_INSERT_LIBRARIES=…/libsandboxfs.dylib SANDBOXFS_LAYER_MANIFEST=…
   WINEPREFIX=… WINEDEBUG=+debugstr,+wgl wine "C:\…\Game.exe"`; the values are in GameHub's
   launch log, `com.gamemac.www/wine-engine/wine-logs/`).
+- The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
+  touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
+  Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a
+  Bluetooth host of its own, `core/halliday-core/src/adapter/` (`hci.rs`, `realtek.rs` the
+  firmware load, `host.rs` the host as a state machine with no I/O, tested against a stand-in
+  adapter in `host_tests.rs`, `usb.rs` the threads; `halliday_adapter_*`), about 400 reports a
+  second from each of two controllers. In the app: `SenseAdapter.swift`, `SenseLink.swift`
+  (pure: the LED offset per link, 0.8 ms on the adapter against 2.3; when the adapter is taken
+  and let go; `tools/test-sense-link.sh`), and `SenseControllers` looks for it every 2 s. With
+  no adapter nothing of it runs: the Mac's Bluetooth path must stay as it is. Firmware:
+  `tools/fetch-adapter-firmware.sh` (pinned, never committed), in the bundle with its licence.
+  Keys in Application Support/Halliday/Controllers/adapter-pairings.txt; never log an address
+  or a key. `halliday-probe adapter [--pair]` runs the host alone (`HALLIDAY_ADAPTER_TRACE=1`).
+  Pairing from the companion is not built yet. After changing the core, check the fix is in
+  the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
+  left the app linked against the old library.
 - `sense.rs`: the PS VR2 Sense controllers (ported from Monado's `pssense`): input reports over
   Bluetooth or USB (CRC checked), the IMU calibration, and an orientation per controller (gyro,
   the accelerometer holding "up", a gyro bias learned at rest); exposed as `halliday_sense_*`. The

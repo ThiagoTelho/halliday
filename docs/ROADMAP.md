@@ -468,6 +468,14 @@ agreed to 15: −38 mm right, −1 mm up, −90 mm back of the head's point. Sid
 built in; the height 16 mm above `PSVR2_BOTTOM_PLACE`'s, which is left as it is until a third
 capture says which.
 
+**An adapter of their own (2026-12-08, docs/sense-adapter.md).** The largest single gain so
+far: an optional USB Bluetooth adapter driven by Halliday's own Bluetooth host gives about 400
+reports a second from each controller where the Mac's Bluetooth gives 67, and the pose given to
+a game was 0.6–0.7 / 2.0–2.3 / 4.2–5.0 cm from where the cameras then saw the hand (median, 9
+in 10, 99 in 100) where it was 1.9–2.2 / 6.4–7.8 / 12–14 on the same song. Worn twice. Next:
+pairing and a Controllers section in the companion, each hand's LED offset found
+automatically, the 24 ms holes. Without the adapter everything is as before.
+
 **In play (2026-12-07 and 08).** Since 2026-12-07 the controllers' tracking is the first
 priority: it is what stands between a person and a fast game. The benchmark is a capture of real
 play (`--camera-dump`, which holds every exposure's spots, every controller report and every fix

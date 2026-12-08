@@ -556,6 +556,36 @@ typedef struct {
 bool halliday_sense_output_feedback(uint16_t product_id, const uint8_t *bytes, size_t len,
                                    HallidaySenseOutputFeedback *out);
 
+/* --- The controllers' own Bluetooth adapter ---------------------------------------------- */
+
+/* An optional USB Bluetooth adapter driven by Halliday itself for the Sense controllers (the
+ * Mac's own Bluetooth holds two controllers at a report every 15 ms). What it tells the app
+ * comes through a sink, on the adapter's threads, one call at a time; the sink must not call
+ * back into the same adapter on that thread. kind: 1 an input report (its id first), 2 a
+ * controller connected, 3 disconnected, 4 a feature report's answer (id first), 5 the adapter
+ * is ready (one byte: 1 when its firmware was loaded just now), 6 it failed (UTF-8: why;
+ * nothing follows), 7 a log line (UTF-8), 8 a controller in pairing mode is being paired,
+ * 9 the paired controllers changed. hand: 0 left, 1 right, -1 none. */
+typedef struct HallidayAdapter HallidayAdapter;
+typedef void (*HallidayAdapterSink)(void *context, int32_t kind, int32_t hand,
+                                    const uint8_t *bytes, size_t len, int64_t host_ns);
+bool halliday_adapter_present(void);
+/* keys_path: where the paired controllers are kept (UTF-8, may be NULL). firmware, config: the
+ * adapter's firmware files, for one that needs them. NULL when no adapter can be taken. */
+HallidayAdapter *halliday_adapter_open(const char *keys_path, const uint8_t *firmware, size_t firmware_len,
+                                       const uint8_t *config, size_t config_len,
+                                       HallidayAdapterSink sink, void *context);
+/* Ends the controllers' links; no callback comes after it returns. */
+void halliday_adapter_close(HallidayAdapter *adapter);
+bool halliday_adapter_alive(const HallidayAdapter *adapter);
+bool halliday_adapter_output(const HallidayAdapter *adapter, int32_t hand, const uint8_t *bytes, size_t len);
+bool halliday_adapter_get_feature(const HallidayAdapter *adapter, int32_t hand, uint8_t id, uint16_t size);
+bool halliday_adapter_set_feature(const HallidayAdapter *adapter, int32_t hand, const uint8_t *bytes, size_t len);
+void halliday_adapter_set_pairing(const HallidayAdapter *adapter, bool on);
+/* Bit 0: the left controller is paired with the adapter; bit 1: the right. */
+uint32_t halliday_adapter_paired(const HallidayAdapter *adapter);
+void halliday_adapter_forget(const HallidayAdapter *adapter, int32_t hand);
+
 /* --- Android packages (Quest apps) ------------------------------------------------------- */
 
 /* Reads an APK's AndroidManifest.xml (binary XML, len bytes) and writes UTF-8 text, no terminator:

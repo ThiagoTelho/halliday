@@ -847,6 +847,260 @@ pub unsafe extern "C" fn halliday_sense_place(
     true
 }
 
+// --- The controllers' own Bluetooth adapter -------------------------------------------------------
+
+/// What the adapter tells the app. Keep in step with the header: 1 an input report (its id
+/// first), 2 a controller connected, 3 disconnected, 4 a feature report's answer (id first),
+/// 5 the adapter is ready (one byte: 1 when its firmware was loaded just now), 6 it failed
+/// (UTF-8 text: why; nothing more follows), 7 a log line (UTF-8), 8 a controller in pairing
+/// mode was found and is being paired, 9 the paired controllers changed. `hand` is 0 left,
+/// 1 right, -1 for none. Called on the adapter's threads, one call at a time; it must not
+/// call back into the same adapter on that thread.
+#[cfg(feature = "usb")]
+pub type HallidayAdapterSink = unsafe extern "C" fn(
+    context: *mut std::ffi::c_void,
+    kind: i32,
+    hand: i32,
+    bytes: *const u8,
+    len: usize,
+    host_ns: i64,
+);
+
+/// A USB Bluetooth adapter being driven for the Sense controllers.
+#[cfg(feature = "usb")]
+pub struct HallidayAdapter(crate::adapter::usb::Adapter);
+
+#[cfg(feature = "usb")]
+struct AdapterContext(*mut std::ffi::c_void);
+// SAFETY: the app's context is only handed back to the app's own callback, which says it is
+// called from the adapter's threads.
+#[cfg(feature = "usb")]
+unsafe impl Send for AdapterContext {}
+
+#[cfg(feature = "usb")]
+fn adapter_hand(hand: i32) -> Option<crate::adapter::host::Hand> {
+    match hand {
+        0 => Some(crate::adapter::host::Hand::Left),
+        1 => Some(crate::adapter::host::Hand::Right),
+        _ => None,
+    }
+}
+
+/// What a note is for the app: kind, hand and bytes.
+#[cfg(feature = "usb")]
+fn adapter_message(note: crate::adapter::host::Note) -> (i32, i32, Vec<u8>) {
+    use crate::adapter::host::Note;
+    match note {
+        Note::Report { hand, bytes } => (1, hand.index() as i32, bytes),
+        Note::Connected { hand, .. } => (2, hand.index() as i32, Vec::new()),
+        Note::Disconnected { hand } => (3, hand.index() as i32, Vec::new()),
+        Note::Feature { hand, bytes } => (4, hand.index() as i32, bytes),
+        Note::Ready { firmware, .. } => (5, -1, vec![firmware as u8]),
+        Note::Failed(why) => (6, -1, why.into_bytes()),
+        Note::Log(text) => (7, -1, text.into_bytes()),
+        Note::Pairing { .. } => (8, -1, Vec::new()),
+        Note::KeysChanged => (9, -1, Vec::new()),
+    }
+}
+
+/// Whether an adapter Halliday can drive is plugged in.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub extern "C" fn halliday_adapter_present() -> bool {
+    crate::adapter::usb::present()
+}
+
+/// Opens the adapter and starts it; null when there is none or it can't be taken. `keys_path`
+/// (UTF-8, may be null): where the paired controllers are kept. `firmware`, `config`: the
+/// adapter's firmware files, for one that needs them (null and 0 without). Everything after
+/// comes through `sink`. Release with `halliday_adapter_close`.
+///
+/// # Safety
+/// `keys_path` must be null or a NUL-terminated string; `firmware` and `config` null or
+/// readable for their lengths; `sink` callable with `context` until the adapter is closed.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_open(
+    keys_path: *const c_char,
+    firmware: *const u8,
+    firmware_len: usize,
+    config: *const u8,
+    config_len: usize,
+    sink: Option<HallidayAdapterSink>,
+    context: *mut std::ffi::c_void,
+) -> *mut HallidayAdapter {
+    let Some(sink) = sink else {
+        return std::ptr::null_mut();
+    };
+    let path = if keys_path.is_null() {
+        None
+    } else {
+        // SAFETY: the caller gives a NUL-terminated string.
+        unsafe { CStr::from_ptr(keys_path) }
+            .to_str()
+            .ok()
+            .map(std::path::PathBuf::from)
+    };
+    let bytes = |p: *const u8, len: usize| {
+        // SAFETY: the caller gives `len` readable bytes.
+        (!p.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(p, len) }.to_vec())
+    };
+    let context = AdapterContext(context);
+    let give = Box::new(move |note, host_ns| {
+        let context = &context;
+        let (kind, hand, bytes) = adapter_message(note);
+        // SAFETY: the app's own callback and context, as it gave them.
+        unsafe { sink(context.0, kind, hand, bytes.as_ptr(), bytes.len(), host_ns) };
+    });
+    match crate::adapter::usb::Adapter::open(
+        path,
+        bytes(firmware, firmware_len),
+        bytes(config, config_len),
+        give,
+    ) {
+        Ok(adapter) => Box::into_raw(Box::new(HallidayAdapter(adapter))),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Ends the controllers' links and lets the adapter go. No callback comes after it returns.
+///
+/// # Safety
+/// `adapter` must be null or a handle from `halliday_adapter_open`, not used afterwards.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_close(adapter: *mut HallidayAdapter) {
+    if !adapter.is_null() {
+        // SAFETY: the caller hands back a handle from `halliday_adapter_open`.
+        drop(unsafe { Box::from_raw(adapter) });
+    }
+}
+
+/// False once the adapter failed or was unplugged (or for null).
+///
+/// # Safety
+/// `adapter` must be null or a live handle.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_alive(adapter: *const HallidayAdapter) -> bool {
+    // SAFETY: null or a live handle.
+    unsafe { adapter.as_ref() }.is_some_and(|a| a.0.alive())
+}
+
+/// Sends an output report (its id first) to a hand's controller. False when it isn't connected.
+///
+/// # Safety
+/// `adapter` must be null or a live handle; `bytes` readable for `len`.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_output(
+    adapter: *const HallidayAdapter,
+    hand: i32,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    // SAFETY: null or a live handle.
+    let (Some(a), Some(hand)) = (unsafe { adapter.as_ref() }, adapter_hand(hand)) else {
+        return false;
+    };
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    // SAFETY: the caller gives `len` readable bytes.
+    a.0.send_output(hand, unsafe { std::slice::from_raw_parts(bytes, len) })
+}
+
+/// Asks a hand's controller for a feature report of `size` bytes; the answer comes through
+/// the sink (kind 4). False when it isn't connected.
+///
+/// # Safety
+/// `adapter` must be null or a live handle.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_get_feature(
+    adapter: *const HallidayAdapter,
+    hand: i32,
+    id: u8,
+    size: u16,
+) -> bool {
+    // SAFETY: null or a live handle.
+    let (Some(a), Some(hand)) = (unsafe { adapter.as_ref() }, adapter_hand(hand)) else {
+        return false;
+    };
+    a.0.get_feature(hand, id, size)
+}
+
+/// Sets a feature report (its id first) on a hand's controller. False when it isn't connected.
+///
+/// # Safety
+/// `adapter` must be null or a live handle; `bytes` readable for `len`.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_set_feature(
+    adapter: *const HallidayAdapter,
+    hand: i32,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    // SAFETY: null or a live handle.
+    let (Some(a), Some(hand)) = (unsafe { adapter.as_ref() }, adapter_hand(hand)) else {
+        return false;
+    };
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    // SAFETY: the caller gives `len` readable bytes.
+    a.0.set_feature(hand, unsafe { std::slice::from_raw_parts(bytes, len) })
+}
+
+/// Looks for controllers in pairing mode (on) and pairs the ones found, or stops looking.
+///
+/// # Safety
+/// `adapter` must be null or a live handle.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_set_pairing(adapter: *const HallidayAdapter, on: bool) {
+    // SAFETY: null or a live handle.
+    if let Some(a) = unsafe { adapter.as_ref() } {
+        a.0.set_pairing(on);
+    }
+}
+
+/// Which hands' controllers are paired with the adapter: bit 0 left, bit 1 right.
+///
+/// # Safety
+/// `adapter` must be null or a live handle.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_paired(adapter: *const HallidayAdapter) -> u32 {
+    // SAFETY: null or a live handle.
+    let Some(a) = (unsafe { adapter.as_ref() }) else {
+        return 0;
+    };
+    a.0.paired()
+        .iter()
+        .filter_map(|(_, name)| crate::adapter::host::Hand::from_name(name))
+        .fold(0, |bits, hand| bits | 1 << hand.index())
+}
+
+/// Forgets a hand's controller: its pairing is removed and its link ended.
+///
+/// # Safety
+/// `adapter` must be null or a live handle.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_forget(adapter: *const HallidayAdapter, hand: i32) {
+    // SAFETY: null or a live handle.
+    let (Some(a), Some(hand)) = (unsafe { adapter.as_ref() }, adapter_hand(hand)) else {
+        return;
+    };
+    for (address, name) in a.0.paired() {
+        if crate::adapter::host::Hand::from_name(&name) == Some(hand) {
+            a.0.forget(&address);
+        }
+    }
+}
+
 // --- Sessions -----------------------------------------------------------------------------------
 
 /// Opaque session handle.
@@ -2376,6 +2630,63 @@ mod tests {
         // SAFETY: halliday_core_version returns a pointer to a static NUL-terminated string.
         let v = unsafe { CStr::from_ptr(halliday_core_version()) };
         assert_eq!(v.to_str().unwrap(), crate::VERSION);
+    }
+
+    #[cfg(feature = "usb")]
+    #[test]
+    fn adapter_notes_reach_the_app_by_kind_and_hand() {
+        use crate::adapter::host::{Hand, Note};
+        assert_eq!(
+            adapter_message(Note::Report {
+                hand: Hand::Right,
+                bytes: vec![0x31, 7]
+            }),
+            (1, 1, vec![0x31, 7])
+        );
+        assert_eq!(
+            adapter_message(Note::Connected {
+                hand: Hand::Left,
+                address: [1; 6]
+            }),
+            (2, 0, vec![])
+        );
+        assert_eq!(
+            adapter_message(Note::Disconnected { hand: Hand::Right }),
+            (3, 1, vec![])
+        );
+        assert_eq!(
+            adapter_message(Note::Feature {
+                hand: Hand::Left,
+                bytes: vec![5, 1]
+            }),
+            (4, 0, vec![5, 1])
+        );
+        // Neither the adapter's address nor a controller's goes to the app.
+        assert_eq!(
+            adapter_message(Note::Ready {
+                address: [9; 6],
+                firmware: true
+            }),
+            (5, -1, vec![1])
+        );
+        assert_eq!(
+            adapter_message(Note::Pairing { address: [9; 6] }),
+            (8, -1, vec![])
+        );
+        assert_eq!(
+            adapter_message(Note::Failed("gone".into())),
+            (6, -1, b"gone".to_vec())
+        );
+        assert_eq!(adapter_message(Note::KeysChanged), (9, -1, vec![]));
+        // Nothing to talk to: every call answers "no" instead of crashing.
+        unsafe {
+            let none = std::ptr::null();
+            assert!(!halliday_adapter_alive(none));
+            assert!(!halliday_adapter_output(none, 0, [0x31u8].as_ptr(), 1));
+            assert!(!halliday_adapter_get_feature(none, 0, 5, 64));
+            assert_eq!(halliday_adapter_paired(none), 0);
+            halliday_adapter_close(std::ptr::null_mut());
+        }
     }
 
     #[test]

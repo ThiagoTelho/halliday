@@ -425,7 +425,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
         self.renderer = renderer
         windowManager = WindowManager(renderer: renderer)
         startGameBridge(renderer)
-        if !CommandLine.arguments.contains("--no-sense") { sense.start() }
+        if !CommandLine.arguments.contains("--no-sense") {
+            sense.start()
+        }
         // Windows a previous run left on its (now gone) virtual display go back to their place.
         windowManager?.ledger.restoreLeftovers()
         if let wm = windowManager {
@@ -1495,13 +1497,12 @@ if !open, passthroughForVideo {
     /// `--led-offset MS`: where a pulse's middle falls after the exposure's own time.
     /// `--led-sweep`: the offset steps a millisecond every two seconds, around the whole period,
     /// and the log says how much was seen at each: for finding the offset.
-    private var ledOffsetMs: Double = {
+    /// Without either, each controller's link has its own (`SenseLink.ledOffsetMs`: the
+    /// Mac's Bluetooth and the adapter differ).
+    private var ledOffsetMs: Double? = {
         let a = CommandLine.arguments
-        return a.firstIndex(of: "--led-offset").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil } ?? AppDelegate.defaultLedOffsetMs
+        return a.firstIndex(of: "--led-offset").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil }
     }()
-    /// The middle of the offsets at which the LEDs show (a sweep: every exposure
-    /// from −2 to +6.5 ms, none from 8 to 14, with pulses of 2.1 ms).
-    private static let defaultLedOffsetMs = 2.3
     private static let ledSweep = CommandLine.arguments.contains("--led-sweep")
     private static let ledFree = CommandLine.arguments.contains("--led-free")
     private var sweepStart: CFTimeInterval = 0
@@ -1531,27 +1532,28 @@ if !open, passthroughForVideo {
         let now = CACurrentMediaTime()
         if Self.ledSweep {
             if sweepStart == 0 { sweepStart = now; ledOffsetMs = 0 }
+            let swept = ledOffsetMs ?? 0
             if now - sweepStart >= 2 {
                 log(String(format: "[hands] sweep: offset %.1f ms: %.1f LED-sized spots an exposure, left %d and right %d fixes in %d exposures",
-                           ledOffsetMs, Double(sweepSeen.spots) / Double(max(1, sweepSeen.exposures)), sweepSeen.left, sweepSeen.right, sweepSeen.exposures))
+                           swept, Double(sweepSeen.spots) / Double(max(1, sweepSeen.exposures)), sweepSeen.left, sweepSeen.right, sweepSeen.exposures))
                 sweepSeen = (0, 0, 0, 0)
                 sweepStart = now
-                ledOffsetMs = (ledOffsetMs + 1).truncatingRemainder(dividingBy: 17)
+                ledOffsetMs = (swept + 1).truncatingRemainder(dividingBy: 17)
             }
         }
         guard now - ledSyncTime >= 0.1 else { return }
         ledSyncTime = now
         if Settings.shared.senseLEDFeedback {
             sense.synchronizeLEDs(counter: Int64(v.counter), exposureHostNs: v.exposureHostNs,
-                periodNs: exposurePeriod, centreOffsetNs: Int64(ledOffsetMs * 1e6),
+                periodNs: exposurePeriod, askedOffsetMs: ledOffsetMs,
                 excluding: [])
             return
         }
         // A pulse at the newest exposure (already past, as Monado gives it), and one every period
         // after it. With a moment still to come, 50 ms ahead, the LEDs never lit at any offset.
-        let target = v.exposureHostNs + Int64(ledOffsetMs * 1e6)
         for (hand, c) in handClocks {
-            guard let offset = c.offsets.min(), c.offsets.count >= 30 else { continue }
+            guard let offset = c.offsets.min(), c.offsets.count >= 30, let link = sense.link(hand) else { continue }
+            let target = v.exposureHostNs + link.ledOffsetNs(asked: ledOffsetMs)
             let ticks = (target - offset) * 3 / 1000
             sense.syncLEDs(hand, position: UInt32(truncatingIfNeeded: ticks), cycleNs: exposurePeriod)
         }
@@ -2003,6 +2005,10 @@ if !open, passthroughForVideo {
                               Float(s.sightings) / Float(s.fixes), s.rms / Float(s.fixes), at.x, at.y, at.z)
             }
             log("[hands] \(handExposures) exposures: " + hands.joined(separator: " · "))
+            let fromAdapter = sense.takeAdapterReports()
+            if fromAdapter.contains(where: { $0 > 0 }) {
+                log("[sense] adapter: \(fromAdapter[0]) left and \(fromAdapter[1]) right reports since the last line")
+            }
             let timing = handExposureStaging.takeDiagnostics()
             if timing.delayed.contains(where: { $0 > 0 }) || timing.expired.contains(where: { $0 > 0 }) || timing.overflowDropped > 0 {
                 log("[hands timing] bracket delayed L=\(timing.delayed[0]) R=\(timing.delayed[1]); recovered L=\(timing.recovered[0]) R=\(timing.recovered[1]); expired L=\(timing.expired[0]) R=\(timing.expired[1]); queue dropped=\(timing.overflowDropped)")

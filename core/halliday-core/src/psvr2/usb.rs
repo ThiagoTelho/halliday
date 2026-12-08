@@ -51,7 +51,7 @@ fn usb(step: &'static str) -> impl FnOnce(rusb::Error) -> UsbError {
 /// unlinked the same entry twice (libusb 1.0.27, `usbi_hotplug_exit`). A context that lives as
 /// long as the process is never ended while a device can leave, and the searching loop no longer
 /// starts and ends one every second.
-fn context() -> Result<Context, UsbError> {
+pub(crate) fn context() -> Result<Context, UsbError> {
     static CONTEXT: std::sync::Mutex<Option<Context>> = std::sync::Mutex::new(None);
     let mut held = CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ctx) = held.as_ref() {
