@@ -130,6 +130,11 @@ final class SenseControllers: @unchecked Sendable {
     private var adapterFailures = 0       // adapterQueue only
     private var adapterWasPresent = false // adapterQueue only
     private var adapterTimer: DispatchSourceTimer?
+    private var adapterSummaryValue = SenseAdapterSummary()   // lock
+    private var adapterPairingUntil: Date?                    // adapterQueue only
+    private var adapterTotals = [0, 0]                        // the adapter's thread; read loosely
+    private var adapterTotalsSeen = (counts: [0, 0], at: 0.0) // adapterQueue only
+    private var adapterRates = [0, 0]                         // lock
     private let adapterQueue = DispatchQueue(label: "halliday.sense.adapter")
     /// Off for a run with `--no-sense-adapter`: the controllers on the Mac's Bluetooth only.
     private static let adapterAllowed = !CommandLine.arguments.contains("--no-sense-adapter")
@@ -621,6 +626,49 @@ final class SenseControllers: @unchecked Sendable {
         case .open: openAdapter()
         case .close: closeAdapter()
         }
+        if let until = adapterPairingUntil, Date() >= until || adapter == nil {
+            adapterPairingUntil = nil
+            adapter?.setPairing(false)
+        }
+        // Each hand's reports a second, and what the companion shows.
+        let now = CFAbsoluteTimeGetCurrent(), counts = adapterTotals
+        let span = now - adapterTotalsSeen.at
+        let rates = span > 0.5 && span < 10 ? (0..<2).map { Int((Double(counts[$0] - adapterTotalsSeen.counts[$0]) / span).rounded()) } : [0, 0]
+        adapterTotalsSeen = (counts, now)
+        let paired = adapter?.paired ?? (false, false)
+        lock.lock()
+        adapterRates = rates
+        if adapter == nil {
+            if case .failed = adapterSummaryValue.state, present {} else { adapterSummaryValue.state = .absent }
+        }
+        adapterSummaryValue.pairedLeft = paired.0
+        adapterSummaryValue.pairedRight = paired.1
+        adapterSummaryValue.pairing = adapterPairingUntil != nil
+        lock.unlock()
+    }
+
+    private func setAdapterState(_ state: SenseAdapterSummary.State) {
+        lock.lock(); adapterSummaryValue.state = state; lock.unlock()
+    }
+
+    /// The adapter as the companion shows it.
+    var adapterSummary: SenseAdapterSummary {
+        lock.lock(); defer { lock.unlock() }
+        return adapterSummaryValue
+    }
+
+    /// A hand's reports a second through the adapter (0 on the Mac's Bluetooth).
+    func adapterReportsPerSecond(_ hand: Hand) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return devices[hand]?.adapter != nil ? adapterRates[hand.rawValue] : 0
+    }
+
+    /// Forgets a hand's controller on the adapter: its pairing is removed and its link ended.
+    func forgetOnAdapter(_ hand: Hand) {
+        adapterQueue.async { [weak self] in
+            self?.adapter?.forget(hand: hand.rawValue)
+            self?.lookAtAdapter()
+        }
     }
 
     private func openAdapter() {
@@ -638,6 +686,7 @@ final class SenseControllers: @unchecked Sendable {
             self.lock.lock(); let d = self.devices[hand]; self.lock.unlock()
             guard let d, d.adapter != nil else { return }
             self.adapterReports[hand.rawValue] += 1
+            self.adapterTotals[hand.rawValue] += 1
             if HandCapture.shared.isOn {
                 HandCapture.shared.write(HandCaptureFormat.report(hand: hand.name, hostNs: hostNs, bytes: report))
             }
@@ -645,18 +694,24 @@ final class SenseControllers: @unchecked Sendable {
                 self.receiveOutputFeedback(d, report: UnsafeMutablePointer(mutating: base), length: report.count)
             }
         }
-        a.onReady = { firmware in
+        a.onReady = { [weak self] firmware in
             log("[sense] adapter: ready" + (firmware ? ", its firmware loaded" : ""))
+            self?.setAdapterState(.ready)
         }
         a.onFailed = { [weak self] why in
             log("[sense] adapter: \(why)")
+            self?.setAdapterState(.failed(why))
             self?.adapterQueue.async { self?.adapterFailures += 1; self?.closeAdapter() }
         }
         if a.open() {
             adapter = a
+            lock.lock()
+            if adapterSummaryValue.state == .absent { adapterSummaryValue.state = .starting }
+            lock.unlock()
             log("[sense] adapter: found, starting it")
         } else {
             adapterFailures += 1
+            setAdapterState(.failed("another program may be using it"))
             log("[sense] adapter: found, but it could not be taken")
         }
     }
@@ -670,17 +725,16 @@ final class SenseControllers: @unchecked Sendable {
         log("[sense] adapter: let go")
     }
 
-    /// Whether the adapter is being driven, and which controllers are paired with it.
-    func adapterState(_ done: @escaping @Sendable (_ driven: Bool, _ left: Bool, _ right: Bool) -> Void) {
-        adapterQueue.async { [weak self] in
-            let paired = self?.adapter?.paired ?? (false, false)
-            done(self?.adapter?.isAlive ?? false, paired.0, paired.1)
-        }
-    }
-
-    /// Looks for controllers in pairing mode and pairs them with the adapter (or stops).
+    /// Looks for controllers in pairing mode and pairs them with the adapter, for a minute
+    /// (or stops).
     func setAdapterPairing(_ on: Bool) {
-        adapterQueue.async { [weak self] in self?.adapter?.setPairing(on) }
+        adapterQueue.async { [weak self] in
+            guard let self, let adapter = self.adapter else { return }
+            self.adapterPairingUntil = on ? Date().addingTimeInterval(SenseAdapterSummary.pairingSeconds) : nil
+            adapter.setPairing(on)
+            log("[sense] adapter: " + (on ? "looking for a controller in pairing mode" : "no longer looking for controllers"))
+            self.lookAtAdapter()
+        }
     }
 
     /// Which radio a hand's controller is on, nil when it isn't connected.

@@ -4299,6 +4299,10 @@ if !open, passthroughForVideo {
             m.onBackToHeadset = { [weak self] in self?.backToHeadset() }
             m.onDesktopMode = { [weak self] on in self?.setDesktopMode(on) }
             m.onLookForHeadset = { [weak self] in self?.lookForHeadset(asked: true) ?? "" }
+            m.onAdapterPairing = { [weak self] on in self?.sense.setAdapterPairing(on) }
+            m.onAdapterForget = { [weak self] hand in
+                if let hand = SenseControllers.Hand(rawValue: hand) { self?.sense.forgetOnAdapter(hand) }
+            }
             m.onRefreshRate = { [weak self] hz in self?.requestHeadsetRefresh(hz) }
             // The app's ordinary quit: a running game is asked to quit, windows go back.
             m.onQuit = { NSApp.terminate(nil) }
@@ -4410,8 +4414,12 @@ if !open, passthroughForVideo {
         s.refreshSwitching = refreshSwitchTask != nil
         s.framesPerSecond = shownFramesPerSecond
         for (hand, name) in [(SenseControllers.Hand.left, "Left"), (.right, "Right")] {
-            if let state = sense.state(hand) { s.controllers.append("\(name) · \(state.batteryPercent)%\(state.charging ? ", charging" : "")") }
+            if let state = sense.state(hand) {
+                s.controllers.append(SenseAdapterSummary.controllerLine(name: name, battery: state.batteryPercent, charging: state.charging,
+                    link: sense.link(hand), reportsPerSecond: sense.adapterReportsPerSecond(hand)))
+            }
         }
+        s.adapter = sense.adapterSummary
         if let game, game.isPresenting {
             s.playing = GameLibrary.shared.displayName(forExecutable: game.appName)
         } else if let video, video.isOpen {

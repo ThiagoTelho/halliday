@@ -1,8 +1,10 @@
 # The controllers' own Bluetooth adapter (optional)
 
 Status, 2026-12-08: the core's Bluetooth host and the app's use of it are in and were worn for
-two sessions. Not in yet: pairing from the companion (a controller is paired with the adapter
-through `halliday-probe adapter --pair` meanwhile) and the companion's Controllers section.
+two sessions. The companion's Tracking section has the adapter's card (its state, "Pair a
+controller", forgetting one, and each controller's link and reports a second in Overview):
+built, its wording tested, not yet used to pair a controller on the real hardware (the two
+paired so far were paired with `halliday-probe adapter --pair`).
 
 ## Why
 
@@ -41,7 +43,9 @@ own ids). It must be plugged into the Mac directly: among USB hubs the link drop
   `halliday_adapter_*`.
 - The app: `SenseAdapter.swift` (the handle), `SenseLink.swift` (pure: each link's LED timing,
   and when the adapter is taken or let go), and in `SenseControllers.swift` a look every two
-  seconds for an adapter plugged in or pulled out. A controller on the adapter is a `Device`
+  seconds for an adapter plugged in or pulled out. The companion (`TrackingPane`) shows
+  `SenseAdapterSummary` and asks through `setAdapterPairing` (a search of 60 s for controllers
+  in pairing mode) and `forgetOnAdapter`. A controller on the adapter is a `Device`
   like one on the Mac's Bluetooth, with the same calibration, reports, LEDs and vibration; a
   hand is whichever link connected it last.
 - The firmware is Realtek's, redistributable, as the linux-firmware project carries it:
@@ -74,7 +78,7 @@ own ids). It must be plugged into the Mac directly: among USB hubs the link drop
 - Holes of 24 ms, about three a second in stretches, on either link. A hole is real (the
   controller makes a report only when it can send one). Cause unknown.
 - The two hands' best LED offsets differ by about a millisecond; finding each one's
-  automatically is planned with the companion's section.
+  automatically is not built yet.
 - Whether a controller paired with the adapter keeps its pairing with the Mac is not verified.
 
 ## Flags

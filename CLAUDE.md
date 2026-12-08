@@ -317,7 +317,8 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   `tools/fetch-adapter-firmware.sh` (pinned, never committed), in the bundle with its licence.
   Keys in Application Support/Halliday/Controllers/adapter-pairings.txt; never log an address
   or a key. `halliday-probe adapter [--pair]` runs the host alone (`HALLIDAY_ADAPTER_TRACE=1`).
-  Pairing from the companion is not built yet. After changing the core, check the fix is in
+  The companion's Tracking section pairs and forgets controllers (`SenseAdapterSummary`,
+  `setAdapterPairing`, 60 s; not yet tried on the hardware). After changing the core, check the fix is in
   the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
   left the app linked against the old library.
 - `sense.rs`: the PS VR2 Sense controllers (ported from Monado's `pssense`): input reports over

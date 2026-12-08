@@ -41,3 +41,54 @@ enum SenseAdapterWatch {
         return .open
     }
 }
+
+/// What the companion shows of the adapter, and what it lets the person do with it.
+struct SenseAdapterSummary: Equatable, Sendable {
+    enum State: Equatable, Sendable { case absent, starting, ready, failed(String) }
+    var state = State.absent
+    var pairedLeft = false
+    var pairedRight = false
+    /// Looking for controllers in pairing mode right now.
+    var pairing = false
+
+    /// How long a search for controllers in pairing mode lasts.
+    static let pairingSeconds = 60.0
+
+    var value: String {
+        switch state {
+        case .absent: return "Not plugged in"
+        case .starting: return "Starting…"
+        case .failed(let why): return "Not working: \(why)"
+        case .ready:
+            if pairing { return "Looking for a controller…" }
+            switch (pairedLeft, pairedRight) {
+            case (true, true): return "Ready · both controllers paired"
+            case (true, false): return "Ready · left controller paired"
+            case (false, true): return "Ready · right controller paired"
+            case (false, false): return "Ready · no controller paired yet"
+            }
+        }
+    }
+
+    /// Nil while there is nothing to say about how it is doing (no adapter is not a fault).
+    var good: Bool? {
+        switch state {
+        case .absent, .starting: return nil
+        case .ready: return true
+        case .failed: return false
+        }
+    }
+
+    var canPair: Bool { state == .ready }
+
+    /// One controller's line: its battery and which radio it is on.
+    static func controllerLine(name: String, battery: Int, charging: Bool, link: SenseLink?, reportsPerSecond: Int) -> String {
+        var line = "\(name) · \(battery)%\(charging ? ", charging" : "")"
+        switch link {
+        case .adapter?: line += reportsPerSecond > 0 ? " · adapter, \(reportsPerSecond) reports a second" : " · adapter"
+        case .mac?: line += " · the Mac's Bluetooth"
+        case nil: break
+        }
+        return line
+    }
+}

@@ -20,6 +20,8 @@ struct CompanionStatus: Equatable {
     var displayHz = 0
     var framesPerSecond = 0.0
     var controllers: [String] = []
+    /// The optional Bluetooth adapter for the controllers.
+    var adapter = SenseAdapterSummary()
     var playing: String?
     /// Nil without the headset (no cameras).
     var passthrough: Bool?
@@ -132,6 +134,9 @@ final class CompanionModel: ObservableObject {
 
     var readStatus: (() -> CompanionStatus)?
     var onRecenter: (() -> Void)?
+    /// The controllers' Bluetooth adapter: look for controllers in pairing mode (or stop), forget a hand's (0 left, 1 right).
+    var onAdapterPairing: ((Bool) -> Void)?
+    var onAdapterForget: ((Int) -> Void)?
     var onPassthrough: (() -> Void)?
     var onInstall: ((URL) -> Void)?
     var onRemove: ((QuestApp) -> Void)?
@@ -949,6 +954,28 @@ private struct TrackingPane: View {
             }
             Text("How much further ahead than measured Halliday predicts the head. 0 is where things stay put best; change it while nodding quickly and watching a panel. It goes back to 0 when Halliday starts.")
                 .font(.callout).foregroundStyle(.secondary)
+        }
+        let adapter = model.status.adapter
+        CompanionCard(title: "Bluetooth adapter for the controllers") {
+            FactRow(symbol: "dot.radiowaves.left.and.right", title: "Adapter", value: adapter.value, good: adapter.good)
+            if adapter.state == .absent {
+                Text("Optional. The Mac's own Bluetooth hears each controller 67 times a second; a USB Bluetooth adapter that Halliday drives itself hears them about 400 times, and hands follow closer in fast play. It takes an adapter built on Realtek's RTL8761B (such as the TP-Link UB500), plugged straight into the Mac, not into a hub. Without one the controllers work through the Mac's Bluetooth as always.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if adapter.canPair {
+                if adapter.pairing {
+                    Text("Put a controller in pairing mode: hold Create and PS together (left), or Options and PS (right), until its light blinks fast. It connects by itself.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button { model.onAdapterPairing?(false) } label: { Label("Stop looking", systemImage: "xmark") }
+                } else {
+                    Text("A controller paired with the adapter connects to it at a press of PS, and switches off when Halliday quits. To use it with the Mac's Bluetooth again, forget it here and pair it in System Settings.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button { model.onAdapterPairing?(true) } label: { Label("Pair a controller", systemImage: "plus") }
+                        if adapter.pairedLeft { Button("Forget the left") { model.onAdapterForget?(0) } }
+                        if adapter.pairedRight { Button("Forget the right") { model.onAdapterForget?(1) } }
+                    }
+                }
+            }
         }
         CompanionCard(title: "Controllers") {
             Text("Controller aim uses its default alignment. Hold PS to recenter. In a game, tap PS to open or close Halliday; intentional pointer calibration is available in the game panel.")

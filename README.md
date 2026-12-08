@@ -376,6 +376,10 @@ Windows games, which a build from source adds with their own `make` targets.
   power up when plugged straight into Thunderbolt.
 - A real **USB 3** port for the adapter's USB cable. Over USB 2 the headset drops its motion data.
 - Optional: the PS VR2 Sense controllers, paired with the Mac over Bluetooth.
+- Optional, for fast games: a USB Bluetooth adapter built on Realtek's RTL8761B (such as the
+  TP-Link UB500), plugged straight into the Mac. Halliday drives it itself and hears each
+  controller about 400 times a second instead of the 67 the Mac's own Bluetooth gives, so
+  hands follow closer. Pair the controllers with it in the companion, under Tracking.
 - Optional, for Windows VR games: GameHub, with the games installed through it.
 
 ### Building
