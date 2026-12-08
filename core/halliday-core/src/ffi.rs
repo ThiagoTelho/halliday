@@ -759,6 +759,22 @@ pub unsafe extern "C" fn halliday_sense_room_yaw(sense: *const HallidaySense, ya
     }
 }
 
+/// The lean the cameras see on top of that heading (radians about the room's x and z): the
+/// accelerometer is turned by it too.
+///
+/// # Safety
+/// `sense` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_sense_room_lean(sense: *const HallidaySense, x: f32, z: f32) {
+    if sense.is_null() {
+        return;
+    }
+    // SAFETY: checked for null.
+    if let Ok(mut c) = unsafe { &*sense }.0.lock() {
+        c.set_room_lean(x, z);
+    }
+}
+
 /// Whether the controller's turn between two reports follows the curve through three (on at
 /// first) or the straight line between two.
 ///

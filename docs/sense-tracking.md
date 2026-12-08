@@ -33,6 +33,10 @@ over (a fast hand smears its lights); the lean a fix finds is fed back a part at
 (`LEAN_FEEDBACK`); and of two unconfirmed fits wanting the same LEDs the strong one goes on to
 be confirmed. The recorded-data tests that asked for a reference fit leaving more than 1.2 px
 now ask for its support only: the new numbers fit that recording to under half a pixel.
+The place given to a game between and past the cameras' fixes (`PlaceFilter`) takes the
+accelerometer into the room through the cameras' lean as well as their heading
+(`halliday_sense_room_lean`), and trusts it less the harder the hand accelerates
+(`PlaceTuning::accel_noise_moving`); `halliday-probe hands-place` measures it on a capture.
 
 [Camera profile format and recorded-data validation](camera-tracking-calibration.md)
 and [AIM transform derivation](controller-alignment.md) describe the boundaries.

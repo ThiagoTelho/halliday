@@ -269,12 +269,14 @@ void halliday_sense_recenter(const HallidaySense *sense, float yaw);
 
 /* The controller's place: the cameras' fixes (the room's frame, meters, at a host time in ns)
  * fused with its accelerometer, asked for at any moment. room_yaw: what the cameras add to the
- * controller's own heading, without which only the fixes are used. A null position in
+ * controller's own heading, without which only the fixes are used; room_lean: the lean they
+ * see on top of it (radians about the room's x and z). A null position in
  * place_fix forgets the place. halliday_sense_place writes three floats each and returns false
  * when the controller wasn't seen lately. */
 /* Whether the turn between two reports follows the curve through three (on at first). */
 void halliday_sense_set_reconstruction(const HallidaySense *sense, bool on);
 void halliday_sense_room_yaw(const HallidaySense *sense, float yaw);
+void halliday_sense_room_lean(const HallidaySense *sense, float x, float z);
 void halliday_sense_place_fix(const HallidaySense *sense, int64_t host_ns, const float *position);
 bool halliday_sense_place(const HallidaySense *sense, int64_t host_ns, float *position, float *velocity);
 

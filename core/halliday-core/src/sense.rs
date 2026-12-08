@@ -487,12 +487,26 @@ pub struct Controller {
     /// cameras see where it really points. None until they have: the accelerometer's sideways
     /// part can't be put in the room's frame without it, and is then left out.
     room_yaw: Option<f32>,
+    /// The lean the cameras see on top of it (a turn about the room's x and z, radians).
+    room_lean: [f32; 2],
     /// The controller's own clock since its first report (s), and what is added to it for the
     /// host's: the least seen of arrival minus that clock, so a report held up on its way
     /// doesn't count as taken late.
     device_s: f64,
     clock_offset: Option<f64>,
     orientation_history: OrientationHistory,
+}
+
+/// What the accelerometer measured (the controller's frame, m/s²) as the controller's
+/// acceleration in the room, gravity taken off: turned by the controller's own orientation,
+/// then by what the cameras add to it, the heading `yaw` (about y) and the `lean` (about the
+/// room's x and z), all radians.
+pub fn room_acceleration(orientation: Quat, yaw: f32, lean: [f32; 2], accel: Vec3) -> Vec3 {
+    let room = Quat::from_rotation_vector([lean[0], 0.0, lean[1]])
+        * Quat::from_axis_angle([0.0, 1.0, 0.0], yaw)
+        * orientation;
+    let a = room.rotate(accel);
+    [a[0], a[1] - GRAVITY, a[2]]
 }
 
 impl Controller {
@@ -515,6 +529,7 @@ impl Controller {
             settled: false,
             place: Default::default(),
             room_yaw: None,
+            room_lean: [0.0; 2],
             device_s: 0.0,
             clock_offset: None,
             orientation_history: OrientationHistory::new(),
@@ -594,10 +609,16 @@ impl Controller {
         let (Some(yaw), true) = (self.room_yaw, self.settled) else {
             return;
         };
-        let room = Quat::from_axis_angle([0.0, 1.0, 0.0], yaw) * self.orientation();
-        let a = room.rotate(accel);
-        self.place
-            .sample(self.device_s + kept, [a[0], a[1] - GRAVITY, a[2]]);
+        let a = room_acceleration(self.orientation(), yaw, self.room_lean, accel);
+        self.place.sample(self.device_s + kept, a);
+    }
+
+    /// The lean the cameras see between the controller's own orientation and the room (a turn
+    /// about the room's x and z, radians, applied after the heading): while a hand swings the
+    /// controller's "up" is out by 10 degrees and more, and its accelerometer, turned into the
+    /// room without the lean, pushed the place that far aside.
+    pub fn set_room_lean(&mut self, x: f32, z: f32) {
+        self.room_lean = [x, z];
     }
 
     /// The cameras see where the controller really points: `yaw` (radians about y) on top of its
@@ -754,6 +775,27 @@ fn rotation_between(from: Vec3, to: Vec3) -> Quat {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_accelerometer_is_turned_into_the_room_by_the_lean_the_cameras_see() {
+        // A hand pushed 20 m/s² to its right, the controller level and facing ahead in truth,
+        // while its own orientation has "up" 15 degrees out about z (as it does mid-swing).
+        let out = 15f32.to_radians();
+        let own = Quat::from_rotation_vector([0.0, 0.0, out]);
+        let felt = [20.0, GRAVITY, 0.0];
+        let off = |a: Vec3| ((a[0] - 20.0).powi(2) + a[1].powi(2) + a[2].powi(2)).sqrt();
+        // Without the lean the push is turned aside, and part of gravity is taken for motion.
+        let without = room_acceleration(own, 0.0, [0.0; 2], felt);
+        assert!(off(without) > 5.0, "{without:?}");
+        // The cameras see the lean (what takes the controller's orientation to the room's).
+        let with = room_acceleration(own, 0.0, [0.0, -out], felt);
+        assert!(off(with) < 0.01, "{with:?}");
+        // It comes after the heading: a controller whose heading the cameras correct by 0.7
+        // has its lean in the room's axes, not its own.
+        let own = Quat::from_axis_angle([0.0, 1.0, 0.0], -0.7) * own;
+        let with = room_acceleration(own, 0.7, [0.0, -out], felt);
+        assert!(off(with) < 0.01, "{with:?}");
+    }
+
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {

@@ -50,7 +50,7 @@ make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the fe
 make lint       # privacy check (tools/check-privacy.sh) + rustfmt --check + clippy -D warnings
 make fmt        # format Rust code
 tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (git-ignored); builds the loader (cmake)
-cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
+cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|hands-pair FILE [--lost]|hands-place FILE [--no-lean] [--tune K=V,...]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
 ```
 
 CI (`.github/workflows/ci.yml`, GitHub Actions, on every pull request and push to main): `make
@@ -201,7 +201,14 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   cameras' correction is taken whole when large (`CameraOrientationCorrection`); both behind
   `Settings.senseMotionCompensation` ("Controller motion compensation", on; for a link that
   reports often enough not to need it). macOS holds two controllers at 15 ms a report, and no
-  call from an app changes that. The passthrough's lens numbers (`HeadsetAdapter.swift`) are
+  call from an app changes that. Where a hand is told to be: `halliday-probe hands-place FILE
+  [--no-lean] [--tune KEY=VALUE,...]` runs a capture's `PlaceFilter` again and measures every
+  pose given to the game against where the cameras then saw the hand (by the fix's age; and
+  how a hand held still trembles): run it on every capture before and after a change to
+  `place.rs` or to what feeds it. A pose is carried about 95 ms past its newest fix; the
+  accelerometer goes into the room through the cameras' heading and lean
+  (`sense.rs` `room_acceleration`, `halliday_sense_room_lean`, since 2026-12-08), and is
+  trusted less the harder the hand accelerates (`PlaceTuning::accel_noise_moving`). The passthrough's lens numbers (`HeadsetAdapter.swift`) are
   checked against the core's by `tools/test-passthrough-lens.sh`.
 - The bottom cameras' whole field (camera mode 0x10, the default since 2026-11-13; `--narrow-cameras`
   for mode 3's four crops; ROADMAP W11 E.2): modes 1 and 3 send rectified crops of 82°; mode 0x10 sends the two bottom cameras' raw

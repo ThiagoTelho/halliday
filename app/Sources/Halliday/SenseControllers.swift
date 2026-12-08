@@ -409,6 +409,12 @@ final class SenseControllers: @unchecked Sendable {
         if let core = core(hand) { halliday_sense_room_yaw(core, yaw) }
     }
 
+    /// The lean the cameras see on top of that heading (about the room's x and z): the
+    /// accelerometer is turned by it too.
+    func setRoomLean(_ hand: Hand, _ lean: SIMD3<Float>) {
+        if let core = core(hand) { halliday_sense_room_lean(core, lean.x, lean.z) }
+    }
+
     /// The cameras saw the controller at `position` (the room's frame) at host time `ns`.
     func placeFix(_ hand: Hand, ns: Int64, _ position: SIMD3<Float>) {
         guard let core = core(hand) else { return }
@@ -423,6 +429,7 @@ final class SenseControllers: @unchecked Sendable {
         guard let core = devices[hand]?.core else { return }
         halliday_sense_place_fix(core, 0, nil)
         halliday_sense_room_yaw(core, 0)
+        halliday_sense_room_lean(core, 0, 0)
     }
 
     /// Where the controller is at host time `ns`, and its velocity; nil when not seen lately.

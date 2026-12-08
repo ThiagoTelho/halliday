@@ -511,9 +511,25 @@ longest capture; in the app, worn, 79.6 and 83.2 % in the session before and 89.
 the one after (the first in which a fast song was playable, by the person playing). Steps over
 8 m/s between neighbouring fixes: none to 7 in some 33 000, before and after.
 
+- *Where a hand is told to be* (2026-12-08; `halliday-probe hands-place FILE [--no-lean]
+  [--tune KEY=VALUE,...]` runs a capture's place filter again and measures each pose given to
+  the game against where the cameras then saw the hand). In play the newest fix is 45 ms old
+  when a pose is made (29 ms of it from the exposure to its spots) and the pose is for 49 ms
+  later: a place is carried some 95 ms past its fix by the accelerometer. That was 2.3 to
+  4.0 cm out at the median and 10 to 12 for one pose in ten, over four sessions, with a fix
+  under a quarter of a second old (94 % of poses). Two causes, both fixed: the accelerometer
+  was turned into the room by the controller's own orientation and the cameras' heading, not
+  their lean, which is 10 degrees and more mid-swing (`sense.rs` `room_acceleration`,
+  `set_room_lean`, `halliday_sense_room_lean`; the app gives it the eased lean at each fix);
+  and the filter trusted a swinging hand's accelerometer as much as a still one's
+  (`PlaceTuning::accel_noise_moving`, 0.2 a m/s²). Replayed: 1.4 to 2.2 cm at the median, 5.3
+  to 6.6 for one in ten, on all four; through a loss of 250 to 400 ms, 11 to 28 cm where it
+  was 20 to 48; a hand held still trembles no more (a pose 0.8 to 1.5 mm off the line of its
+  neighbours, as before). Not worn yet. A lost hand was already carried by the accelerometer
+  for a quarter of a second and then brought to rest (`PlaceFilter`), not parked.
+
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
-camera with the orientation known); a lost hand is parked instead of carried on along its
-motion; the app finds a hand about 3 points less often than the replay of the same session; the
+camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the app finds a hand about 3 points less often than the replay of the same session; the
 lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
 reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
 2 degrees); the camera numbers are one headset's (another's recording still needs its measured

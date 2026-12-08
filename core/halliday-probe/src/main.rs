@@ -89,6 +89,10 @@ fn main() -> ExitCode {
             Some(path) => hands_pair(path, &args[2..]),
             None => Err("hands-pair needs a capture".into()),
         },
+        Some("hands-place") => match args.get(1) {
+            Some(path) => hands_place(path, &args[2..]),
+            None => Err("hands-place needs a capture".into()),
+        },
         Some("hands") => match args.get(1) {
             Some(path) => hands(path, &args[2..]),
             None => Err("hands needs a file written by Halliday's --camera-dump".into()),
@@ -1106,6 +1110,313 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+/// A capture's place filter run again: the reports' accelerometer and the fixes as they
+/// arrived, a place asked for each pose's moment as the app asked, against where the cameras
+/// then saw the hand. The benchmark for what a game is told between and ahead of the fixes.
+/// `--no-lean`: the accelerometer turned into the room by the cameras' heading alone, not their
+/// lean too (as before 2026-12-08). `--tune KEY=VALUE,...`: the filter's numbers (`PlaceTuning`'s fields).
+fn hands_place(path: &str, args: &[String]) -> Result<(), Error> {
+    use halliday_core::math::Quat;
+    use halliday_core::tracking::place::{PlaceFilter, PlaceTuning};
+    use std::collections::BTreeMap;
+    let text = std::fs::read_to_string(path)?;
+    let with_lean = !args.iter().any(|a| a == "--no-lean");
+    let mut tuning = PlaceTuning::CONTROLLER;
+    if let Some(i) = args.iter().position(|a| a == "--tune") {
+        for pair in args
+            .get(i + 1)
+            .ok_or("--tune needs KEY=VALUE,...")?
+            .split(',')
+        {
+            let (key, value) = pair.split_once('=').ok_or("--tune needs KEY=VALUE")?;
+            let value: f64 = value.parse()?;
+            match key {
+                "accel_noise" => tuning.accel_noise = value,
+                "accel_moving" => tuning.accel_noise_moving = value,
+                "bias_walk" => tuning.bias_walk = value,
+                "fix_noise" => tuning.fix_noise = value,
+                "coast" => tuning.coast = value,
+                "coast_fade" => tuning.coast_fade = value,
+                "unseen" => tuning.unseen = value,
+                "jump" => tuning.jump = value,
+                "glide_from" => tuning.glide_from = value,
+                "glide" => tuning.glide = value,
+                "past_newest" => tuning.past_newest = value,
+                _ => return Err(format!("no such number: {key}").into()),
+            }
+        }
+    }
+    let numbers = |s: &str| -> Vec<f32> { s.split(',').filter_map(|v| v.parse().ok()).collect() };
+    // Each controller's orientation as the app had it, by when the report it was of arrived
+    // (the app writes that as now less the report's age: right to a tenth of a millisecond).
+    let mut known: [BTreeMap<i64, Quat>; 2] = Default::default();
+    // Every fix's place in the room by its exposure, for the truth.
+    let mut seen: [Vec<(i64, [f32; 3])>; 2] = Default::default();
+    for line in text.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t.first().copied() {
+            Some("frame") => {
+                for (h, name) in ["left", "right"].iter().enumerate() {
+                    let field = |n: &str| {
+                        let i = t.iter().position(|x| *x == n)?;
+                        t.get(i + 1).copied()
+                    };
+                    if let (Some(q), Some(at)) = (
+                        field(name).map(numbers),
+                        field(&format!("{name}-at")).and_then(|v| v.parse::<i64>().ok()),
+                    ) && let [x, y, z, w] = q[..]
+                    {
+                        known[h].insert(at, Quat { w, x, y, z }.normalized());
+                    }
+                }
+            }
+            Some("fix") if t.len() > 5 => {
+                let h = usize::from(t[1] == "right");
+                if let (Ok(at), [x, y, z]) = (t[2].parse::<i64>(), &numbers(t[5])[..]) {
+                    seen[h].push((at, [*x, *y, *z]));
+                }
+            }
+            _ => {}
+        }
+    }
+    for v in &mut seen {
+        v.sort_by_key(|f| f.0);
+    }
+    let truth = |h: usize, at: i64| -> Option<[f32; 3]> {
+        let v = &seen[h];
+        let j = v.partition_point(|f| f.0 < at);
+        if j == 0 || j >= v.len() || v[j].0 - v[j - 1].0 > 40_000_000 {
+            return None;
+        }
+        let u = (at - v[j - 1].0) as f32 / (v[j].0 - v[j - 1].0) as f32;
+        Some(std::array::from_fn(|k| {
+            v[j - 1].1[k] + u * (v[j].1[k] - v[j - 1].1[k])
+        }))
+    };
+    struct Hand {
+        filter: PlaceFilter,
+        ticks: Option<u32>,
+        device_s: f64,
+        offset: Option<f64>,
+        orientation: Option<Quat>,
+        yaw: Option<f32>,
+        lean: [f32; 2],
+        fixed: Option<i64>,
+        matched: u64,
+        carried: u64,
+    }
+    let mut hands: [Hand; 2] = std::array::from_fn(|_| Hand {
+        filter: PlaceFilter::new(tuning),
+        ticks: None,
+        device_s: 0.0,
+        offset: None,
+        orientation: None,
+        yaw: None,
+        lean: [0.0; 2],
+        fixed: None,
+        matched: 0,
+        carried: 0,
+    });
+    // Errors, m: by how long before the pose's moment the newest fix's exposure was; the
+    // filter run again, then the pose the app gave.
+    const AGES: [f64; 7] = [0.0, 0.075, 0.09, 0.12, 0.25, 0.4, 0.6];
+    let mut errors: [[Vec<(f32, f32)>; 7]; 2] = Default::default();
+    let mut none = [0u64; 2];
+    // The last poses of a hand held still: the moment, the place run again, the place given.
+    type Told = (i64, [f32; 3], [f32; 3]);
+    let mut recent: [Vec<Told>; 2] = Default::default();
+    let mut still: [Vec<(f32, f32)>; 2] = Default::default();
+    for line in text.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t.first().copied() {
+            Some("report") if t.len() == 4 && t[3].len() >= 70 => {
+                let hand = &mut hands[usize::from(t[1] == "right")];
+                let Ok(arrived) = t[2].parse::<i64>() else {
+                    continue;
+                };
+                let byte = |i: usize| u8::from_str_radix(&t[3][2 * i..2 * i + 2], 16).unwrap_or(0);
+                let short = |i: usize| f32::from(i16::from_le_bytes([byte(i), byte(i + 1)]));
+                let gyro =
+                    [short(17), short(19), short(21)].map(|v| v * 540f32.to_radians() / 4420.0);
+                let accel = [short(23), short(25), short(27)].map(|v| v * 9.806_65 / 4080.0);
+                let ticks = u32::from_le_bytes([byte(29), byte(30), byte(31), byte(32)]);
+                let dt = hand
+                    .ticks
+                    .map_or(0.0, |last| f64::from(ticks.wrapping_sub(last)) / 3e6);
+                hand.ticks = Some(ticks);
+                if dt > 0.25 {
+                    hand.offset = None;
+                    hand.filter.reset();
+                    hand.orientation = None;
+                }
+                hand.device_s += dt;
+                let offset = arrived as f64 * 1e-9 - hand.device_s;
+                let kept = hand
+                    .offset
+                    .map_or(offset, |o| (o + 0.0002 * dt).min(offset));
+                hand.offset = Some(kept);
+                let at = hand.device_s + kept;
+                // The orientation the app had for this report where the capture holds it (the
+                // frame lines name the report by its moment), else carried on by the gyro.
+                let h = usize::from(t[1] == "right");
+                let held = known[h]
+                    .range(arrived - 200_000..=arrived + 200_000)
+                    .min_by_key(|(k, _)| (**k - arrived).abs())
+                    .map(|(_, q)| q);
+                hand.orientation = match (held, hand.orientation) {
+                    (Some(q), _) => {
+                        hand.matched += 1;
+                        Some(*q)
+                    }
+                    (None, Some(q)) => {
+                        hand.carried += 1;
+                        Some(
+                            (q * Quat::from_rotation_vector(gyro.map(|v| v * dt as f32)))
+                                .normalized(),
+                        )
+                    }
+                    (None, None) => None,
+                };
+                if let (Some(q), Some(yaw)) = (hand.orientation, hand.yaw) {
+                    let lean = if with_lean { hand.lean } else { [0.0; 2] };
+                    hand.filter.sample(
+                        at,
+                        halliday_core::sense::room_acceleration(q, yaw, lean, accel),
+                    );
+                }
+            }
+            Some("fix") if t.len() >= 10 => {
+                let hand = &mut hands[usize::from(t[1] == "right")];
+                let (Ok(at), &[x, y, z]) = (t[2].parse::<i64>(), &numbers(t[5])[..]) else {
+                    continue;
+                };
+                hand.filter.fix(at as f64 * 1e-9, [x, y, z]);
+                hand.fixed = Some(at);
+                let (Ok(heading), &[tx, tz], Ok(sightings)) =
+                    (t[6].parse::<f32>(), &numbers(t[7])[..], t[8].parse::<u32>())
+                else {
+                    continue;
+                };
+                if sightings >= 8 {
+                    // Eased as the app eases them: whole once 1.5 degrees off.
+                    let weight =
+                        |off: f32, ease: f32| (off.abs() / 1.5f32.to_radians()).clamp(ease, 1.0);
+                    hand.yaw = Some(match hand.yaw {
+                        Some(before) => {
+                            let step = (heading - before).sin().atan2((heading - before).cos());
+                            before + step * weight(step, 0.2)
+                        }
+                        None => heading,
+                    });
+                    let off = (tx - hand.lean[0]).hypot(tz - hand.lean[1]);
+                    let part = weight(off, 0.3);
+                    hand.lean = [
+                        hand.lean[0] + (tx - hand.lean[0]) * part,
+                        hand.lean[1] + (tz - hand.lean[1]) * part,
+                    ];
+                }
+            }
+            Some("pose") if t.len() > 6 => {
+                let h = usize::from(t[1] == "right");
+                let (Ok(target), &[x, y, z]) = (t[3].parse::<i64>(), &numbers(t[4])[..]) else {
+                    continue;
+                };
+                let (Some(fixed), Some(real)) = (hands[h].fixed, truth(h, target)) else {
+                    continue;
+                };
+                let age = (target - fixed) as f64 * 1e-9;
+                let Some(bin) = AGES.iter().rposition(|a| age >= *a) else {
+                    continue;
+                };
+                let off = |p: [f32; 3]| {
+                    ((p[0] - real[0]).powi(2) + (p[1] - real[1]).powi(2) + (p[2] - real[2]).powi(2))
+                        .sqrt()
+                };
+                match hands[h].filter.place(target as f64 * 1e-9) {
+                    Some((p, _)) => {
+                        errors[h][bin].push((off(p), off([x, y, z])));
+                        // A hand held still: how far a pose strays from the line through
+                        // the poses either side of it (what a player sees as a tremble).
+                        let slow = truth(h, target + 30_000_000).is_some_and(|later| {
+                            (0..3)
+                                .map(|k| (later[k] - real[k]).powi(2))
+                                .sum::<f32>()
+                                .sqrt()
+                                < 0.003
+                        });
+                        let run = &mut recent[h];
+                        if !slow || run.last().is_some_and(|l| target - l.0 > 20_000_000) {
+                            run.clear();
+                        }
+                        run.push((target, p, [x, y, z]));
+                        if let [a, b, c] = run[run.len().saturating_sub(3)..] {
+                            let bend = |k: usize| {
+                                let (a, b, c) = if k == 0 {
+                                    (a.1, b.1, c.1)
+                                } else {
+                                    (a.2, b.2, c.2)
+                                };
+                                (0..3)
+                                    .map(|i| (a[i] - 2.0 * b[i] + c[i]).powi(2))
+                                    .sum::<f32>()
+                                    .sqrt()
+                                    * 10.0
+                            };
+                            still[h].push((bend(0), bend(1)));
+                        }
+                    }
+                    None => none[h] += 1,
+                }
+            }
+            _ => {}
+        }
+    }
+    for h in 0..2 {
+        println!(
+            "{}: orientation from the capture for {} reports, carried by the gyro for {}; no place for {} poses",
+            ["left", "right"][h],
+            hands[h].matched,
+            hands[h].carried,
+            none[h]
+        );
+        let mut all: Vec<(f32, f32)> = Vec::new();
+        for (bin, v) in errors[h].iter().enumerate() {
+            all.extend(v.iter().filter(|_| bin < 4));
+            let name = format!(
+                "fix {:.0} to {} ms before",
+                AGES[bin] * 1e3,
+                AGES.get(bin + 1)
+                    .map_or("more".into(), |a| format!("{:.0}", a * 1e3))
+            );
+            place_errors(&name, v);
+        }
+        place_errors("all with a fix under 250 ms before", &all);
+        place_errors("held still: a pose off its neighbours' line, mm", &still[h]);
+    }
+    Ok(())
+}
+
+fn place_errors(name: &str, v: &[(f32, f32)]) {
+    if v.len() < 20 {
+        return;
+    }
+    let at = |k: usize, q: f32| {
+        let mut e: Vec<f32> = v.iter().map(|x| if k == 0 { x.0 } else { x.1 }).collect();
+        e.sort_by(f32::total_cmp);
+        100.0 * e[((e.len() - 1) as f32 * q) as usize]
+    };
+    println!(
+        "   {name:36} {:6} poses: off by {:4.1} / {:4.1} / {:5.1} cm run again, {:4.1} / {:4.1} / {:5.1} as given (median, 9 in 10, 99 in 100)",
+        v.len(),
+        at(0, 0.5),
+        at(0, 0.9),
+        at(0, 0.99),
+        at(1, 0.5),
+        at(1, 0.9),
+        at(1, 0.99)
+    );
 }
 
 fn hands(path: &str, args: &[String]) -> Result<(), Error> {

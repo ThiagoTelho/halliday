@@ -1774,7 +1774,9 @@ if !open, passthroughForVideo {
                 let lean = SIMD3<Float>(fix.tilt.x, 0, fix.tilt.y)
                 let before = leanSeen[hand].map { CACurrentMediaTime() - $0.time < 0.5 ? $0.turn : .zero } ?? .zero
                 let part = correction.leanWeight(difference: simd_length(lean - before))
-                leanSeen[hand] = (simd_mix(before, lean, SIMD3(repeating: part)), CACurrentMediaTime())
+                let eased = simd_mix(before, lean, SIMD3(repeating: part))
+                leanSeen[hand] = (eased, CACurrentMediaTime())
+                sense.setRoomLean(hand, eased)
             }
             if HandCapture.shared.isOn {
                 HandCapture.shared.write(HandCaptureFormat.fix(hand: hand.name, exposureNs: frame.exposureHostNs,
