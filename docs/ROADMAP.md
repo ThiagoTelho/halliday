@@ -537,7 +537,9 @@ the one after (the first in which a fast song was playable, by the person playin
   same turn, was taken, and the one that had waited was dropped, as the solver's worker
   dropped all but the newest: 679 exposures of 14 000 without a fix for either hand, 450 of
   them single. Now the oldest ready exposure goes first and every one is solved, the worker
-  holding the newest two in order (`HandTrackingWorker`). Not worn yet.
+  holding the newest two in order (`HandTrackingWorker`). Worn the same day, a sixth
+  session: the app found the hands in 93.4 and 92.2 % of exposures, its replay in 92.8 and
+  93.6; one exposure dropped in 16 000.
 
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
 camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the
