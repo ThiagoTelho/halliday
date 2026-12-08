@@ -1432,29 +1432,35 @@ if !open, passthroughForVideo {
     /// `--cameras MODE [--camera-threshold N] [--leds [CYCLE_MS]]`, for building controller
     /// tracking (ROADMAP W11 E.2): the headset's tracking cameras on while Halliday runs, the
     /// controllers' LEDs pulsing, and a line a second saying what each camera sees.
-    private static let cameraMode: Int? = {
+    private static let askedCameraMode: Int? = {
         let a = CommandLine.arguments
-        // `--cameras MODE` asks for a mode by hand; otherwise hand tracking's own, mode 3: the
-        // bottom pair (views 0 and 1) and the two top cameras (2 and 3) at every exposure.
-        if let i = a.firstIndex(of: "--cameras"), i + 1 < a.count {
-            let v = a[i + 1]
-            return v.hasPrefix("0x") ? Int(v.dropFirst(2), radix: 16) : Int(v)
-        }
-        // `--four-cameras`: the headset's own mode for tracking controllers (mode 4), all
-        // four cameras' whole fisheye pictures. On trial: no picture for passthrough in it.
-        if trackHands, a.contains("--four-cameras") { return 4 }
-        return trackHands ? (wideCameras ? 0x10 : 3) : nil
+        guard let i = a.firstIndex(of: "--cameras"), i + 1 < a.count else { return nil }
+        let v = a[i + 1]
+        return v.hasPrefix("0x") ? Int(v.dropFirst(2), radix: 16) : Int(v)
     }()
-    /// All four cameras' fisheye pictures at half size (mode 4).
-    private static var fourFisheyes: Bool { cameraMode == 4 }
+    /// `--four-cameras` / `--two-cameras`: one mode whatever passthrough does, for comparing.
+    private static let forcedCameraMode: Int? = {
+        let a = CommandLine.arguments
+        if a.contains("--four-cameras") { return CameraModePolicy.fourCameras }
+        if a.contains("--two-cameras") { return CameraModePolicy.bottomPictures }
+        return nil
+    }()
+    /// The mode wanted now (`CameraModePolicy`): with hand tracking, the bottom cameras' whole
+    /// pictures while passthrough is on, all four cameras otherwise.
+    private var cameraModeWanted: Int? {
+        CameraModePolicy.mode(trackHands: Self.trackHands, wide: Self.wideCameras, passthrough: passthrough,
+                              asked: Self.askedCameraMode, forced: Self.forcedCameraMode)
+    }
+    /// The mode last asked of the headset, nil before any (and after its link dropped).
+    private var cameraModeActive: Int?
+    /// What the newest exposure's pictures are, from their own size.
+    private var handGeometry = CameraModePolicy.Geometry()
     /// Camera mode 0x10 for the controllers and passthrough: the bottom cameras' raw fisheye
     /// pictures (about 170° across together, where modes 1 and 3 send rectified crops of 82°),
     /// without the top cameras. Their lens model is the core's `PSVR2_BOTTOM_FISHEYE`. The
     /// default; `--narrow-cameras` goes back to mode 3's four cropped cameras (`--wide-cameras`, the
     /// switch it was behind at first, is still taken and changes nothing).
     private static let wideCameras = !CommandLine.arguments.contains("--narrow-cameras")
-    /// The bottom pair's spots are the raw fisheyes' (mode 0x10).
-    private static var bottomFisheyes: Bool { cameraMode == 0x10 }
     /// The controllers' places from the headset's cameras, live (ROADMAP W11 E.2, stage 4):
     /// camera mode 3 on, the LEDs pulsing in step, a tracker per controller run at every
     /// exposure, and the saber leaving from the hand that points. A log line a second says how
@@ -1632,7 +1638,7 @@ if !open, passthroughForVideo {
         guard newSource || now - handCameraProfilePolled >= 1 else { return }
         handCameraProfilePolled = now
         let identity = headset.hardwareIdentity
-        let profile = Self.bottomFisheyes ? CameraTrackingProfiles.load(for: identity,
+        let profile = handGeometry.fisheyes ? CameraTrackingProfiles.load(for: identity,
             from: RuntimePaths.support.appendingPathComponent("camera-tracking-calibration.json")) : nil
         let alignment = profile?.rightFisheyeRotation ?? .zero
         let changed = newSource || identity != handCameraIdentity || profile != handCameraProfile || alignment != handFisheyeAlignment
@@ -1681,6 +1687,7 @@ if !open, passthroughForVideo {
             if l.counter != handExposure, l.exposureHostNs != 0,
                let head = headset.predict(atHostNs: l.exposureHostNs) {
                 handExposure = l.counter
+                handGeometry = CameraModePolicy.geometry(viewWidth: l.width)
                 handExposures += 1
                 sweepSeen.exposures += 1
                 sweepSeen.spots += l.spots.filter { $0.area >= 4 && $0.area <= 400 }.count
@@ -1697,8 +1704,8 @@ if !open, passthroughForVideo {
                 }
                 let frame = HandTrackingWorker.Frame(counter: l.counter, exposureHostNs: l.exposureHostNs,
                     headOrientation: head.orientation.vector, headPosition: head.position, heightLift: usb?.heightLift ?? 0,
-                    handOrientations: orientations, views: [left, right, top[0], top[1]], fisheyes: Self.bottomFisheyes,
-                    fourFisheyes: Self.fourFisheyes, fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
+                    handOrientations: orientations, views: [left, right, top[0], top[1]], fisheyes: handGeometry.fisheyes,
+                    fourFisheyes: handGeometry.fourFisheyes, fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
                 handExposureStaging.insert(frame, expected: expected, nowNs: nowNs)
             }
         }
@@ -1742,7 +1749,7 @@ if !open, passthroughForVideo {
         let frame = output.frame
         if frame.trackingGeneration != 0, let current = lastHead?.trackingGeneration,
            current != 0, current != frame.trackingGeneration { return }
-        guard frame.fisheyes == Self.bottomFisheyes, frame.fisheyeAlignment == handFisheyeAlignment else { return }
+        guard frame.fisheyes == handGeometry.fisheyes, frame.fourFisheyes == handGeometry.fourFisheyes, frame.fisheyeAlignment == handFisheyeAlignment else { return }
         let age = hostTimeNs() - frame.exposureHostNs
         guard frame.exposureHostNs > lastHandResultExposure, age >= -20_000_000, age <= 250_000_000 else { return }
         lastHandResultExposure = frame.exposureHostNs
@@ -1795,7 +1802,6 @@ if !open, passthroughForVideo {
             if hand == .left { sweepSeen.left += 1 } else { sweepSeen.right += 1 }
         }
     }
-    private var cameraStarted = false
     private var cameraLogTime: CFTimeInterval = 0
     private var cameraFrames = [Int](repeating: 0, count: 4)
     private var ledsStarted = false
@@ -1899,13 +1905,15 @@ if !open, passthroughForVideo {
             // The session forgets the camera mode when the link drops (its reads fail), so the
             // mode is asked for again once the headset is back: the cameras stayed off after a
             // reconnection, and with them the controllers' places.
-            cameraStarted = false
+            cameraModeActive = nil
             return
         }
-        guard let mode = Self.cameraMode ?? (passthrough ? (Self.wideCameras ? 0x10 : 1) : nil) else { return }
+        guard let mode = cameraModeWanted else { return }
         let a = CommandLine.arguments
-        if !cameraStarted {
-            cameraStarted = true
+        if mode != cameraModeActive {
+            // Also at a change of passthrough: the headset has no mode with both a picture
+            // for passthrough and the top cameras (`CameraModePolicy`).
+            cameraModeActive = mode
             let threshold = a.firstIndex(of: "--camera-threshold").flatMap { $0 + 1 < a.count ? Int(a[$0 + 1]) : nil } ?? 200
             headset.setCamera(mode: mode, threshold: threshold)
             log("[cameras] mode \(mode), spots at or above \(threshold)")
@@ -1949,7 +1957,7 @@ if !open, passthroughForVideo {
                 guard let v = headset.cameraView(view), v.counter != cameraDumped[view] else { continue }
                 cameraDumped[view] = v.counter
                 var line = "frame \(v.counter) view \(view) t \(v.exposureHostNs) size \(v.width) \(v.height) spots"
-                for spot in v.spots.filter({ ((Self.fourFisheyes ? 1 : 4)...450).contains($0.area) }).prefix(128) {
+                for spot in v.spots.filter({ ((handGeometry.fourFisheyes ? 1 : 4)...450).contains($0.area) }).prefix(128) {
                     line += String(format: " %.2f,%.2f,%d,%d", spot.x, spot.y, spot.area, spot.peak)
                 }
                 // Each controller's orientation is its newest report's: `…-at` is when that

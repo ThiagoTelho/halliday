@@ -468,6 +468,21 @@ agreed to 15: −38 mm right, −1 mm up, −90 mm back of the head's point. Sid
 built in; the height 16 mm above `PSVR2_BOTTOM_PLACE`'s, which is left as it is until a third
 capture says which.
 
+**Four cameras unless passthrough is on (2026-12-08).** The headset has no camera mode with
+everything: mode 0x10 sends the bottom pair's whole pictures (passthrough's, and the most
+precise), mode 4 all four cameras at half size with only the LEDs showing. No other mode gives
+four cameras at full size: Monado's list ends at 0x10, and 0x11 to 0x21, 0x30, 0x40, 0x80 and
+0x100 send nothing. Measured worn, a minute of arms overhead, out wide and behind the
+shoulders in each mode: hands found in 75 and 78 % of exposures with four cameras against 62
+and 54 % with two, and 4 losses longer than a second against 23. In a fast song played in
+front of the body the two are level on found rate (96.2 and 98.5 % against 97.1 and 97.9) and
+four cameras a little coarser (a pose 1.0 / 2.7–3.1 / 5.7–6.0 cm from where the cameras then
+saw the hand, against 0.6–0.7 / 2.0–2.3 / 4.2–5.0); refitting the bottom lenses in mode 4
+changed nothing (0.48 px left over before and after), so that is the pictures' size. Halliday
+now asks for mode 4 while passthrough is off and mode 0x10 while it is on
+(`CameraModePolicy`); the switch is not yet worn. Next there: finer centres for the LEDs'
+spots in mode 4 (they come out near whole pixels).
+
 **An adapter of their own (2026-12-08, docs/sense-adapter.md).** The largest single gain so
 far: an optional USB Bluetooth adapter driven by Halliday's own Bluetooth host gives about 400
 reports a second from each controller where the Mac's Bluetooth gives 67, and the pose given to

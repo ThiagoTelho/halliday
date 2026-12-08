@@ -304,6 +304,21 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   sandbox (`arch -x86_64 env DYLD_INSERT_LIBRARIES=…/libsandboxfs.dylib SANDBOXFS_LAYER_MANIFEST=…
   WINEPREFIX=… WINEDEBUG=+debugstr,+wgl wine "C:\…\Game.exe"`; the values are in GameHub's
   launch log, `com.gamemac.www/wine-engine/wine-logs/`).
+- Which cameras (2026-12-08, `CameraModePolicy.swift`, `tools/test-camera-mode-policy.sh`): the
+  headset has no mode with both a picture for passthrough and the top cameras (Monado's list
+  ends at 0x10; modes 0x11 to 0x21, 0x30, 0x40, 0x80 and 0x100 send nothing), so the mode
+  follows the need: mode 4 (all four cameras at half size) while passthrough is off, mode 0x10
+  (the bottom pair's whole pictures) while it is on; `AppDelegate.updateCameras` asks again
+  when `cameraModeWanted` changes. `--four-cameras` / `--two-cameras` hold one mode for
+  comparing. The tracker's geometry is read from each exposure's own picture size
+  (`CameraModePolicy.geometry`), never from the mode asked for: the old mode's pictures still
+  arrive around a change. Measured worn with arms overhead, wide and behind the shoulders
+  (`recordings/cameras/wide-*.txt`): found 75 and 78 % with four cameras, 62 and 54 % with
+  two, losses over a second 4 against 23; in a frontal fast song four cameras are level on
+  found rate and a little coarser (pose error 1.0 cm median against 0.7; the bottom lens model
+  at half size was refitted and is right, the loss is the 512 x 508 pictures). Where this file
+  says mode 0x10 is the default, that is now the default with passthrough on. The switch
+  itself is not yet worn.
 - The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
   touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
   Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a
