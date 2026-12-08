@@ -483,8 +483,10 @@ now asks for mode 4 while passthrough is off and mode 0x10 while it is on
 (`CameraModePolicy`); worn the same day, the switch is instant as the wearer sees it. Live,
 mode 4 had been solving nine exposures in ten without their top pictures, which arrive a few
 milliseconds after the bottom ones (67 and 69 % found live where the replay of the same
-capture found 75 and 78): the solve now waits for them, up to 12 ms; that is not yet worn. Next there: finer centres for the LEDs'
-spots in mode 4 (they come out near whole pixels).
+capture found 75 and 78): the solve now waits for them, up to 12 ms. Worn the same day in wide motion: 91 and 96 % found live, 92 and 96 in the replay, poses about 8 ms older. Next there: finer centres for the LEDs'
+spots in mode 4 (they come out near whole pixels; `HALLIDAY_CAMERA_PICTURES=FOLDER` saves pictures to work from).
+
+A hand the cameras don't see (2026-12-08, `LostHand.swift`, `tools/test-lost-hand.sh`): past the fused place's 0.6 s it is no longer put at a fixed spot in front of the body (a hand behind the back was drawn in front of the chest) but carried from where the cameras last saw it, about a point 30 cm behind the controller (the elbow) by how far the controller has turned since, and along with the head; blended in from 0.25 s after the newest fix, kept within 0.95 m of the eyes, forgotten at a recenter, and a hand found again glides to its place. For a game's hands and the beam's start (`AppDelegate.handPlaceOrGuess`); the fixed spot only until the cameras have seen the hand once. On captures of play, fixes hidden for 0.6 to 4 s from hands in view: 18 to 20 cm off (median; 40 at the 90th percentile) against 30 to 38 held still and 46 for the fixed spot; at the first fix after real losses 8 to 22 against 23 to 32. Not yet worn; no capture holds a hand behind the back for long.
 
 **An adapter of their own (2026-12-08, docs/sense-adapter.md).** The largest single gain so
 far: an optional USB Bluetooth adapter driven by Halliday's own Bluetooth host gives about 400
@@ -588,7 +590,7 @@ the one after (the first in which a fast song was playable, by the person playin
   smeared to pair. More reports a second is the remedy that addresses the cause.
 
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
-camera with the orientation known); past 0.6 s unseen a hand is drawn beside the body; the
+camera with the orientation known); past 0.6 s unseen a hand is carried about the elbow by the controller's own turning (below); the
 lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
 reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
 2 degrees); the camera numbers are one headset's (another's recording still needs its measured

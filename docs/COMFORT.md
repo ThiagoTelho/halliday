@@ -420,7 +420,7 @@ launch, test runs included, replaces `~/Library/Logs/Halliday.log` and its prede
   worn `--camera-dump` in the default mode, a minute of ordinary use and a minute of fast
   swings, both controllers. Not changed blind: at 1.97 px a wrong heading passed before.
 - C2.4 ✅ 2026-11-20 (not yet run on the headset). `PlaceTuning.unseen`, 0.6 s: after that
-  `place` gives nothing and the app draws its guess beside the body; the beam's start glides
+  `place` gives nothing and the app draws its guess (since 2026-12-08 `LostHandGuess`: carried about the elbow, not a spot beside the body); the beam's start glides
   between the two (`beamStartOffset`, 70 ms). `lost` stays 3 s for what is one track.
 - C2.5 ⬜ Fixes weighted by sightings, spread and one camera or two; a gate on unlikely ones
   (F13). With C2.3's capture, to have numbers.

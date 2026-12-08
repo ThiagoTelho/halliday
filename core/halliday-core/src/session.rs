@@ -570,6 +570,16 @@ mod usb {
         } else {
             [(0, 0, w, h / 2), (0, h / 2, w, h)]
         };
+        // `HALLIDAY_CAMERA_PICTURES=FOLDER`: some of mode 4's pictures as they came, beside a
+        // capture of their spots, for work on how a spot's middle is found. They show the
+        // room: the folder is the person's own.
+        if (header.kind == 4 || header.kind == 5)
+            && let Some(folder) = picture_folder()
+            && picture_due(header.counter)
+        {
+            let name = folder.join(format!("{}-{}.pgm", header.counter, header.kind));
+            let _ = std::fs::write(name, pgm(pixels, w, h));
+        }
         let exposure_host_ns = shared.tracker().clock_offset_ns().map_or(0, |offset| {
             // The header's clock is 32 bits of microseconds and the offset belongs to
             // the unwrapped one: of the times a wrap apart, the one nearest to now is
@@ -670,9 +680,42 @@ mod usb {
     }
 }
 
+/// Where `HALLIDAY_CAMERA_PICTURES` asks for the cameras' pictures, when it does.
+fn picture_folder() -> Option<&'static std::path::Path> {
+    static FOLDER: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            let folder = std::path::PathBuf::from(std::env::var_os("HALLIDAY_CAMERA_PICTURES")?);
+            std::fs::create_dir_all(&folder).ok()?;
+            Some(folder)
+        })
+        .as_deref()
+}
+
+/// One exposure in twenty is saved: three a second, both of its pictures.
+fn picture_due(counter: u32) -> bool {
+    counter % 20 == 0
+}
+
+/// A grey picture as a binary PGM file.
+fn pgm(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut file = format!("P5\n{width} {height}\n255\n").into_bytes();
+    file.extend_from_slice(&pixels[..(width * height).min(pixels.len())]);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_pictures_are_one_exposure_in_twenty_whole() {
+        assert_eq!((0..600).filter(|c| picture_due(*c)).count(), 30);
+        // Both pictures of an exposure carry its counter: both are saved or neither.
+        assert!(picture_due(1_517_300) && !picture_due(1_517_301));
+        let file = pgm(&[1, 2, 3, 4, 5, 6, 9, 9], 3, 2);
+        assert_eq!(file, b"P5\n3 2\n255\n\x01\x02\x03\x04\x05\x06");
+    }
     use crate::psvr2::protocol::{IMU_RECORD_SIZE, SLAM_RECORD_SIZE, STATUS_HEADER_SIZE};
     use crate::recording::Writer;
 

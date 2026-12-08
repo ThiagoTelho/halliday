@@ -1569,6 +1569,26 @@ if !open, passthroughForVideo {
 
     /// A controller's place for drawing, while it was seen within the last three seconds.
     /// Called once a frame for the hand that points.
+    /// Where each hand is taken to be while the cameras don't see it (`LostHandGuess`), the
+    /// newest fix's exposure it works from, and this frame's answer for the beam's start.
+    private var lostHands: [SenseControllers.Hand: LostHandGuess] = [:]
+    private var handFixNs: [SenseControllers.Hand: Int64] = [:]
+    private var handGuessed: [SenseControllers.Hand: SIMD3<Float>] = [:]
+    private var lostHandGeneration: UInt64 = 0
+
+    /// A hand's place for a game or the beam: the fused place while the cameras see the
+    /// hand, the best guess once they don't (nil until they have seen it once).
+    private func handPlaceOrGuess(_ hand: SenseControllers.Hand, atNs targetNs: Int64, aim: simd_quatf,
+                                  head: HeadPose) -> LostHandGuess.Place? {
+        // A recenter or a relocalization moves the room under the anchor.
+        let generation = UInt64(head.trackingGeneration)
+        if generation != lostHandGeneration { lostHandGeneration = generation; lostHands.removeAll() }
+        let tracked = handPlace(hand, atNs: targetNs)
+        guard Self.fusesHands else { return tracked.map { .init(position: $0, seen: true) } }
+        return lostHands[hand, default: LostHandGuess()].place(tracked: tracked, fixNs: handFixNs[hand],
+            atNs: targetNs, aim: aim, head: head.position)
+    }
+
     private func handPlace(_ hand: SenseControllers.Hand, atNs targetNs: Int64? = nil) -> SIMD3<Float>? {
         // The cameras' fixes fused with the controller's accelerometer, for the moment this
         // frame is seen (`tracking/place.rs`): between fixes, through short losses, and ahead
@@ -1664,6 +1684,8 @@ if !open, passthroughForVideo {
                 senseHeading[hand] = current - seen
             }
             sense.clearOpticalPlace(hand)
+            lostHands[hand] = nil
+            handFixNs[hand] = nil
         }
         handPlaces.removeAll()
         handShown.removeAll()
@@ -1776,6 +1798,7 @@ if !open, passthroughForVideo {
             }
             handPlaces[hand] = (at, CACurrentMediaTime(), exposed, velocity)
             sense.placeFix(hand, ns: frame.exposureHostNs, at)
+            handFixNs[hand] = frame.exposureHostNs
             // The controller has no compass, and its heading drifts (up to 12° a minute): the
             // cameras see where it really points. Eased, and taken the short way round.
             if fix.sightings >= 8 {
@@ -2048,6 +2071,7 @@ if !open, passthroughForVideo {
                 senseSeeded.remove(hand)
                 senseButtons[hand] = nil
                 game?.realHands[slot] = nil
+                handGuessed[hand] = nil
                 continue
             }
             if senseSeeded.insert(hand).inserted {
@@ -2086,13 +2110,16 @@ if !open, passthroughForVideo {
                 let forward = head.orientation.act(SIMD3<Float>(0, 0, -1))
                 let heading = simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
                 let guess = head.position + heading.act(SIMD3(hand == .left ? -0.20 : 0.20, -0.30, -0.42))
-                let seenPlace = handPlace(hand, atNs: predicted.targetHostNs)
                 let gameAim = GameControllerAlignment.senseOrientation(senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds),
                     pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt)
+                // Out of the cameras' sight the hand is where it most likely went (carried
+                // about the elbow by the controller's own turning), not a spot in front.
+                let placed = handPlaceOrGuess(hand, atNs: predicted.targetHostNs, aim: gameAim, head: head)
+                let seenPlace = placed?.position
                 if HandCapture.shared.isOn {
                     HandCapture.shared.write(HandCaptureFormat.pose(hand: hand.name, nowNs: hostTimeNs(),
                         targetNs: predicted.targetHostNs, position: seenPlace ?? guess,
-                        orientation: gameAim.vector, seen: seenPlace != nil))
+                        orientation: gameAim.vector, seen: placed?.seen == true))
                 }
                 game.realHands[slot] = GameBridge.RealHand(
                     position: seenPlace ?? guess,
@@ -2131,7 +2158,13 @@ if !open, passthroughForVideo {
             if pressed.contains(.lower), video?.isOpen == true {
                 if chromeShown { dismissChrome() } else { chromeDismissed = false; lastPointerActivity = now }
             }
-            var aim = senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds).act(SIMD3<Float>(0, 0, -1))
+            let pointerAim = senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds)
+            var aim = pointerAim.act(SIMD3<Float>(0, 0, -1))
+            // The beam's start while the cameras don't see the hand (`LostHandGuess`).
+            let placed = handPlaceOrGuess(hand, atNs: predicted.targetHostNs,
+                aim: GameControllerAlignment.senseOrientation(pointerAim, pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt),
+                head: head)
+            handGuessed[hand] = placed?.seen == false ? placed?.position : nil
             // The pointer is a ray from the head; the hand is somewhere else. Where the cameras
             // see the hand, the pointer goes to what the hand's own ray meets (4 m out when it
             // meets nothing): taken from the head, a controller aimed at something near, the
@@ -5027,7 +5060,7 @@ if !open, passthroughForVideo {
         // The beam's start goes from where the cameras see the hand to the guess beside the
         // body when the hand has been out of their sight for a moment (`PlaceTuning.unseen`),
         // and back when it is found: glided over, not jumped.
-        let startTarget = seen ?? head.position + heading.act(senseHasPointer ? SIMD3(side * 0.20, -0.30, -0.42) : SIMD3(0.10, -0.30, -0.12))
+        let startTarget = seen ?? (senseHasPointer ? handGuessed[senseHand] : nil) ?? head.position + heading.act(senseHasPointer ? SIMD3(side * 0.20, -0.30, -0.42) : SIMD3(0.10, -0.30, -0.12))
         if let last = beamStartLast, (seen != nil) != beamStartSeen, senseHasPointer, simd_distance(last, startTarget) < 1.5 {
             beamStartOffset += last - startTarget
         }

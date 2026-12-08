@@ -321,7 +321,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   was worn the same day (instant, as the wearer saw it). In mode 4 an exposure's top pictures
   arrive a few milliseconds after its bottom ones: `trackHands` waits for them up to 12 ms
   (`CameraModePolicy.ready`); solved at once, nine exposures in ten went without their top
-  cameras (live 67 and 69 % found where the replay found 75 and 78). That wait is not yet worn.
+  cameras (live 67 and 69 % found where the replay found 75 and 78). Worn the same day: live 91
+  and 96 % found in wide motion, the replay of the same capture 92 and 96, poses about 8 ms
+  older for it (1.0 cm median from where the hand then was). `HALLIDAY_CAMERA_PICTURES=FOLDER`
+  in the app's environment saves one exposure in twenty of mode 4's pictures (they show the
+  room: a folder under `recordings/`), for work on the spots' middles.
 - The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
   touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
   Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a
@@ -1203,7 +1207,8 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   hand (4 m out when it meets nothing), so near panels are hit where the saber shows; on a Mac
   window the controller posts the mouse's events itself (`MouseOwner.controllerRelease`,
   `controllerMoved`, `controllerScroll`: the tap only sees a real mouse). Unseen, the saber is
-  drawn from a guessed place beside the body, `fromHand`, which also draws its hilt in the scene shader.
+  drawn from a guessed place (below), `fromHand`, which also draws its hilt in the scene shader.
+  A hand the cameras don't see (2026-12-08, `LostHand.swift`, `tools/test-lost-hand.sh`): past the fused place's 0.6 s it is no longer put at a fixed spot in front of the body (a hand behind the back was drawn in front of the chest) but carried from where the cameras last saw it, about a point 30 cm behind the controller (the elbow) by how far the controller has turned since, and along with the head; blended in from 0.25 s after the newest fix, kept within 0.95 m of the eyes, forgotten at a recenter, and a hand found again glides to its place. For a game's hands and the beam's start (`AppDelegate.handPlaceOrGuess`); the fixed spot only until the cameras have seen the hand once. On captures of play, fixes hidden for 0.6 to 4 s from hands in view: 18 to 20 cm off (median; 40 at the 90th percentile) against 30 to 38 held still and 46 for the fixed spot; at the first fix after real losses 8 to 22 against 23 to 32. Not yet worn; no capture holds a hand behind the back for long.
   Trigger and grip go through `clickedInView` / `releasedInView`, the stick through `scrolled`.
   `--no-sense` leaves the controllers alone.
 - On the headset, tracked heights are lifted (`TrackedSource.lift`) so the eyes are 1.25 m (seated)
