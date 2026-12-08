@@ -1,9 +1,9 @@
 # The controllers' own Bluetooth adapter (optional)
 
 Status, 2026-12-08: the core's Bluetooth host and the app's use of it are in and were worn for
-two sessions. The companion's Tracking section has the adapter's card (its state, "Pair a
-controller", forgetting one, and each controller's link and reports a second in Overview):
-built, its wording tested, not yet used to pair a controller on the real hardware (the two
+two sessions. The companion's Controllers section (below) shows the adapter and pairs
+controllers with it: built, its wording and states tested and drawn offscreen, not yet used to
+pair a controller on the real hardware (the two
 paired so far were paired with `halliday-probe adapter --pair`).
 
 ## Why
@@ -32,6 +32,32 @@ and the controllers on the Mac's Bluetooth behave exactly as before.
 Adapters built on Realtek's RTL8761B (`adapter/usb.rs` `KNOWN`: the TP-Link UB500 and Realtek's
 own ids). It must be plugged into the Mac directly: among USB hubs the link dropped at 1.5 m.
 
+What to buy: the TP-Link UB500 is recommended (the one all of this was developed and measured
+with); any adapter built on the RTL8761B (also written RTL8761BU) should work. No other chip is
+supported yet: each family needs its own start-up and firmware load.
+
+Halliday says whether it recognizes what is plugged in (`adapter/usb.rs` `look`, `kind`:
+descriptors only, nothing opened): no USB Bluetooth adapter, one it drives, or a Bluetooth
+adapter (USB class E0/01/01 on the device or an interface) it has no support for, which is
+left alone and named by its USB id so it can be reported.
+
+## In the companion
+
+The Controllers section (`ControllersPane`; `halliday --companion-controllers-snapshot OUT.png
+[absent|unsupported|ready|pairing|failed]` draws it offscreen with made-up controllers, and
+`make smoke` does):
+
+- **Controllers**: each one's battery, which radio it is on and how many reports a second.
+- **Bluetooth adapter · optional**: that Halliday works without it and what it adds; its
+  status, what is plugged in, whether Halliday recognizes it, what to do when it doesn't or
+  when the adapter fails; the recommended adapter and the chip to look for.
+- **Pair a controller with the adapter**: the steps, the button (a search of 60 s), each
+  hand's pairing with Forget, and how to go back to the Mac's own Bluetooth.
+- **Without the adapter**: pairing with the Mac itself, and a button to its Bluetooth settings.
+
+All of its wording is `SenseAdapterGuide`'s and `SenseAdapterSummary`'s (`SenseLink.swift`,
+pure, tested by `tools/test-sense-link.sh`).
+
 ## How it works
 
 - `core/halliday-core/src/adapter/`: `hci.rs` (the adapter's commands, events and data
@@ -43,7 +69,7 @@ own ids). It must be plugged into the Mac directly: among USB hubs the link drop
   `halliday_adapter_*`.
 - The app: `SenseAdapter.swift` (the handle), `SenseLink.swift` (pure: each link's LED timing,
   and when the adapter is taken or let go), and in `SenseControllers.swift` a look every two
-  seconds for an adapter plugged in or pulled out. The companion (`TrackingPane`) shows
+  seconds for an adapter plugged in or pulled out. The companion (`ControllersPane`) shows
   `SenseAdapterSummary` and asks through `setAdapterPairing` (a search of 60 s for controllers
   in pairing mode) and `forgetOnAdapter`. A controller on the adapter is a `Device`
   like one on the Mac's Bluetooth, with the same calibration, reports, LEDs and vibration; a

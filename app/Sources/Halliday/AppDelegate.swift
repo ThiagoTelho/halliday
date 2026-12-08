@@ -4470,6 +4470,18 @@ if !open, passthroughForVideo {
             }
         }
         s.adapter = sense.adapterSummary
+        s.controllerStates = [(SenseControllers.Hand.left, "Left"), (.right, "Right")].map { hand, name in
+            var c = SenseControllerStatus(name: name)
+            c.pairedWithAdapter = hand == .left ? s.adapter.pairedLeft : s.adapter.pairedRight
+            if let state = sense.state(hand) {
+                c.connected = true
+                c.battery = state.batteryPercent
+                c.charging = state.charging
+                c.link = sense.link(hand)
+                c.reportsPerSecond = sense.adapterReportsPerSecond(hand)
+            }
+            return c
+        }
         if let game, game.isPresenting {
             s.playing = GameLibrary.shared.displayName(forExecutable: game.appName)
         } else if let video, video.isOpen {

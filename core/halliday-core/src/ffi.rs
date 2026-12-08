@@ -910,6 +910,30 @@ pub extern "C" fn halliday_adapter_present() -> bool {
     crate::adapter::usb::present()
 }
 
+/// What is plugged in: 0 no USB Bluetooth adapter, 1 one Halliday drives, 2 a Bluetooth
+/// adapter it has no support for; its USB vendor and product are written for 1 and 2.
+/// Reads descriptors only.
+///
+/// # Safety
+/// `vendor` and `product` must each be null or writable.
+#[cfg(feature = "usb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_adapter_look(vendor: *mut u16, product: *mut u16) -> i32 {
+    use crate::adapter::usb::Seen;
+    let (answer, v, p) = match crate::adapter::usb::look() {
+        Seen::Nothing => (0, 0, 0),
+        Seen::Known(v, p) => (1, v, p),
+        Seen::Other(v, p) => (2, v, p),
+    };
+    if !vendor.is_null() {
+        unsafe { *vendor = v };
+    }
+    if !product.is_null() {
+        unsafe { *product = p };
+    }
+    answer
+}
+
 /// Opens the adapter and starts it; null when there is none or it can't be taken. `keys_path`
 /// (UTF-8, may be null): where the paired controllers are kept. `firmware`, `config`: the
 /// adapter's firmware files, for one that needs them (null and 0 without). Everything after

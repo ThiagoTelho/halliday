@@ -40,6 +40,14 @@ final class SenseAdapter: @unchecked Sendable {
 
     static var isPresent: Bool { halliday_adapter_present() }
 
+    /// What is plugged in: 0 no USB Bluetooth adapter, 1 one Halliday drives, 2 a Bluetooth
+    /// adapter it has no support for, with its USB id. Reads descriptors only.
+    static func look() -> (seen: Int, usb: SenseAdapterGuide.USB?) {
+        var vendor: UInt16 = 0, product: UInt16 = 0
+        let seen = Int(halliday_adapter_look(&vendor, &product))
+        return (seen, seen == 0 ? nil : .init(vendor: vendor, product: product))
+    }
+
     /// Takes the adapter and starts it; false when there is none or it can't be taken. Set
     /// the callbacks first.
     func open() -> Bool {

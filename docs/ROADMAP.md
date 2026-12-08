@@ -493,7 +493,7 @@ far: an optional USB Bluetooth adapter driven by Halliday's own Bluetooth host g
 reports a second from each controller where the Mac's Bluetooth gives 67, and the pose given to
 a game was 0.6–0.7 / 2.0–2.3 / 4.2–5.0 cm from where the cameras then saw the hand (median, 9
 in 10, 99 in 100) where it was 1.9–2.2 / 6.4–7.8 / 12–14 on the same song. Worn twice. The
-companion's Tracking section pairs and forgets controllers (not yet tried on the hardware).
+companion's Controllers section shows the controllers and the adapter (recognized or not, what to buy, optional), and pairs and forgets controllers (drawn offscreen and tested; not yet tried on the hardware).
 Next: each hand's LED offset found automatically, the 24 ms holes. Without the adapter everything is as before.
 
 **In play (2026-12-07 and 08).** Since 2026-12-07 the controllers' tracking is the first

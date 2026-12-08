@@ -376,11 +376,30 @@ Windows games, which a build from source adds with their own `make` targets.
   power up when plugged straight into Thunderbolt.
 - A real **USB 3** port for the adapter's USB cable. Over USB 2 the headset drops its motion data.
 - Optional: the PS VR2 Sense controllers, paired with the Mac over Bluetooth.
-- Optional, for fast games: a USB Bluetooth adapter built on Realtek's RTL8761B (such as the
-  TP-Link UB500), plugged straight into the Mac. Halliday drives it itself and hears each
-  controller about 400 times a second instead of the 67 the Mac's own Bluetooth gives, so
-  hands follow closer. Pair the controllers with it in the companion, under Tracking.
+- Optional, for fast games: a USB Bluetooth adapter for the controllers (below).
 - Optional, for Windows VR games: GameHub, with the games installed through it.
+
+### A Bluetooth adapter for the controllers (optional)
+
+**You don't need one.** Everything in Halliday works with the controllers paired to the Mac's
+own Bluetooth. But macOS hears each controller only 67 times a second, and nothing an app does
+changes that. A USB Bluetooth adapter that Halliday drives itself hears each of them about 400
+times a second, and in fast games the hands follow much closer: a hand's place was 0.6 to
+0.7 cm off (median) where the Mac's Bluetooth gave about 2.
+
+- **Recommended:** the **TP-Link UB500**, the one Halliday is developed and measured with.
+- **Which chip to buy:** any adapter built on **Realtek's RTL8761B** (on a box or in a listing:
+  RTL8761B or RTL8761BU; Bluetooth 5.0 or 5.1 "nano" adapters often are, but check the chip).
+  It is the only family supported for now. Halliday tells you whether it recognizes what you
+  plugged in, and leaves any other adapter alone.
+- **Where to plug it:** straight into the Mac, not into a hub.
+- **Setting it up:** the companion's **Controllers** section shows the adapter's state and
+  pairs each controller with it (hold Create and PS, or Options and PS, until the light blinks
+  fast). A controller paired with the adapter connects to it at a press of PS and switches off
+  when Halliday quits; to use it with the Mac's own Bluetooth again, forget it there and pair it
+  in System Settings.
+
+More in [docs/sense-adapter.md](docs/sense-adapter.md).
 
 ### Building
 

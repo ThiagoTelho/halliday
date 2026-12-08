@@ -129,6 +129,8 @@ smoke: $(BUILD)/halliday
 	$(BUILD)/halliday --snapshot $(BUILD)/snapshot.png
 	test -s $(BUILD)/snapshot.png
 	$(BUILD)/halliday --companion-controls-snapshot $(BUILD)/controls.png
+	$(BUILD)/halliday --companion-controllers-snapshot $(BUILD)/controllers.png unsupported
+	test -s $(BUILD)/controllers.png
 	test -s $(BUILD)/controls.png
 
 # The OpenXR runtime (spike, ROADMAP W8): the library and its manifest side by side in

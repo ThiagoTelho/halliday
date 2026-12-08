@@ -339,7 +339,11 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   `tools/fetch-adapter-firmware.sh` (pinned, never committed), in the bundle with its licence.
   Keys in Application Support/Halliday/Controllers/adapter-pairings.txt; never log an address
   or a key. `halliday-probe adapter [--pair]` runs the host alone (`HALLIDAY_ADAPTER_TRACE=1`).
-  The companion's Tracking section pairs and forgets controllers (`SenseAdapterSummary`,
+  The companion's Controllers section (2026-12-08, `ControllersPane`; `--companion-controllers-snapshot
+  OUT.png [absent|unsupported|ready|pairing|failed]`, in `make smoke`) shows each controller's link,
+  whether Halliday recognizes the adapter plugged in (`halliday_adapter_look`: none, known, or a
+  Bluetooth adapter it can't drive, by USB class), what to buy (`SenseAdapterGuide`: the TP-Link
+  UB500, Realtek's RTL8761B only; optional, said first) and pairs and forgets controllers (`SenseAdapterSummary`,
   `setAdapterPairing`, 60 s; not yet tried on the hardware). After changing the core, check the fix is in
   the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
   left the app linked against the old library.

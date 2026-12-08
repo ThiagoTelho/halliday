@@ -570,6 +570,9 @@ typedef struct HallidayAdapter HallidayAdapter;
 typedef void (*HallidayAdapterSink)(void *context, int32_t kind, int32_t hand,
                                     const uint8_t *bytes, size_t len, int64_t host_ns);
 bool halliday_adapter_present(void);
+/* What is plugged in: 0 no USB Bluetooth adapter, 1 one Halliday drives, 2 a Bluetooth adapter it
+ * has no support for; its USB vendor and product are written for 1 and 2 (either may be NULL). */
+int32_t halliday_adapter_look(uint16_t *vendor, uint16_t *product);
 /* keys_path: where the paired controllers are kept (UTF-8, may be NULL). firmware, config: the
  * adapter's firmware files, for one that needs them. NULL when no adapter can be taken. */
 HallidayAdapter *halliday_adapter_open(const char *keys_path, const uint8_t *firmware, size_t firmware_len,

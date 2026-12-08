@@ -617,7 +617,8 @@ final class SenseControllers: @unchecked Sendable {
     private func lookAtAdapter() {
         dispatchPrecondition(condition: .onQueue(adapterQueue))
         lock.lock(); let running = acceptingOutput; lock.unlock()
-        let present = SenseAdapter.isPresent
+        let looked = SenseAdapter.look()
+        let present = looked.seen == 1
         if !present || !adapterWasPresent { adapterFailures = present ? adapterFailures : 0 }
         adapterWasPresent = present
         switch SenseAdapterWatch.next(allowed: running && Self.adapterAllowed, present: present, open: adapter != nil,
@@ -639,8 +640,11 @@ final class SenseControllers: @unchecked Sendable {
         lock.lock()
         adapterRates = rates
         if adapter == nil {
-            if case .failed = adapterSummaryValue.state, present {} else { adapterSummaryValue.state = .absent }
+            // Recognized or not, said either way; switched off for this run, it is left unsaid.
+            adapterSummaryValue.state = SenseAdapterGuide.state(seen: Self.adapterAllowed ? looked.seen : 0, usb: looked.usb,
+                                                               driven: adapterSummaryValue.state)
         }
+        adapterSummaryValue.usb = looked.usb
         adapterSummaryValue.pairedLeft = paired.0
         adapterSummaryValue.pairedRight = paired.1
         adapterSummaryValue.pairing = adapterPairingUntil != nil

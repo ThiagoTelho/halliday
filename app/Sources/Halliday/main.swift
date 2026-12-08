@@ -55,6 +55,14 @@ if let i = arguments.firstIndex(of: "--companion-controls-snapshot"), i + 1 < ar
     }
     exit(0)
 }
+if let i = arguments.firstIndex(of: "--companion-controllers-snapshot"), i + 1 < arguments.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        CompanionSnapshot.controllers(to: arguments[i + 1], state: i + 2 < arguments.count ? arguments[i + 2] : "ready")
+    }
+    exit(0)
+}
 if let i = arguments.firstIndex(of: "--native-openxr-ui-snapshot"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared

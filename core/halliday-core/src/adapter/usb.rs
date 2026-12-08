@@ -48,6 +48,73 @@ pub fn present() -> bool {
     find().is_some()
 }
 
+/// What is plugged in, as far as the controllers' adapter goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// No USB Bluetooth adapter at all.
+    Nothing,
+    /// One Halliday drives (`KNOWN`), by its USB vendor and product.
+    Known(u16, u16),
+    /// A USB Bluetooth adapter Halliday has no support for.
+    Other(u16, u16),
+}
+
+/// USB's class, subclass and protocol of a Bluetooth adapter (a wireless controller, radio
+/// frequency, Bluetooth programming interface), on the device itself or on an interface.
+const BLUETOOTH_CLASS: (u8, u8, u8) = (0xE0, 0x01, 0x01);
+
+/// What one USB device is: `classes` are its own class triple and its interfaces'.
+pub fn kind(vendor: u16, product: u16, classes: &[(u8, u8, u8)]) -> Seen {
+    if KNOWN.contains(&(vendor, product)) {
+        Seen::Known(vendor, product)
+    } else if classes.contains(&BLUETOOTH_CLASS) {
+        Seen::Other(vendor, product)
+    } else {
+        Seen::Nothing
+    }
+}
+
+/// Of several devices, a known adapter is the answer, else another Bluetooth adapter.
+pub fn best(seen: impl IntoIterator<Item = Seen>) -> Seen {
+    let mut answer = Seen::Nothing;
+    for one in seen {
+        match (one, answer) {
+            (Seen::Known(..), _) => return one,
+            (Seen::Other(..), Seen::Nothing) => answer = one,
+            _ => {}
+        }
+    }
+    answer
+}
+
+/// Looks at what is plugged in: descriptors only, nothing is opened or claimed.
+pub fn look() -> Seen {
+    let Ok(ctx) = crate::psvr2::usb::context() else {
+        return Seen::Nothing;
+    };
+    let Ok(devices) = ctx.devices() else {
+        return Seen::Nothing;
+    };
+    best(devices.iter().filter_map(|d| {
+        let desc = d.device_descriptor().ok()?;
+        let mut classes = vec![(
+            desc.class_code(),
+            desc.sub_class_code(),
+            desc.protocol_code(),
+        )];
+        if let Ok(config) = d.config_descriptor(0) {
+            for setting in config.interfaces().flat_map(|i| i.descriptors()) {
+                classes.push((
+                    setting.class_code(),
+                    setting.sub_class_code(),
+                    setting.protocol_code(),
+                ));
+            }
+        }
+        Some(kind(desc.vendor_id(), desc.product_id(), &classes))
+    }))
+}
+
 fn find() -> Option<rusb::Device<Context>> {
     let ctx = crate::psvr2::usb::context().ok()?;
     ctx.devices().ok()?.iter().find(|d| {
@@ -391,5 +458,30 @@ impl Shared {
                 .tick(host_time_ns());
             self.drain();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_adapter_is_told_from_any_other_bluetooth_adapter_and_from_no_adapter() {
+        // The recommended adapter, whatever classes it shows.
+        assert_eq!(kind(0x2357, 0x0604, &[]), Seen::Known(0x2357, 0x0604));
+        // Another maker's Bluetooth adapter: by its class on the device, or on an interface
+        // of a device that names none itself.
+        let other = Seen::Other(0x0A12, 0x0001);
+        assert_eq!(kind(0x0A12, 0x0001, &[(0xE0, 0x01, 0x01)]), other);
+        assert_eq!(kind(0x0A12, 0x0001, &[(0xEF, 2, 1), (0xE0, 1, 1)]), other);
+        // A keyboard, a hub, a Wi-Fi radio (same class, another protocol): not adapters.
+        assert_eq!(kind(0x05AC, 0x0250, &[(0, 0, 0), (3, 1, 1)]), Seen::Nothing);
+        assert_eq!(kind(0x0BDA, 0x8812, &[(0xE0, 0x01, 0x03)]), Seen::Nothing);
+        // With both plugged in, the one Halliday drives is the answer, in any order.
+        let known = Seen::Known(0x0BDA, 0x8771);
+        assert_eq!(best([other, known]), known);
+        assert_eq!(best([known, other]), known);
+        assert_eq!(best([Seen::Nothing, other, Seen::Nothing]), other);
+        assert_eq!(best([]), Seen::Nothing);
     }
 }
