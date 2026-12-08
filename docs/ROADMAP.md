@@ -525,7 +525,9 @@ the one after (the first in which a fast song was playable, by the person playin
   (`PlaceTuning::accel_noise_moving`, 0.2 a m/s²). Replayed: 1.4 to 2.2 cm at the median, 5.3
   to 6.6 for one in ten, on all four; through a loss of 250 to 400 ms, 11 to 28 cm where it
   was 20 to 48; a hand held still trembles no more (a pose 0.8 to 1.5 mm off the line of its
-  neighbours, as before). Not worn yet. A lost hand was already carried by the accelerometer
+  neighbours, as before). Worn the same day, a fifth session: the poses the app gave were 1.6
+  and 2.0 cm out at the median, 5.5 and 6.6 for one in ten, as its replay says to the
+  millimeter. A lost hand was already carried by the accelerometer
   for a quarter of a second and then brought to rest (`PlaceFilter`), not parked.
 
 Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
