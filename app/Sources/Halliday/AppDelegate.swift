@@ -1438,8 +1438,13 @@ if !open, passthroughForVideo {
             let v = a[i + 1]
             return v.hasPrefix("0x") ? Int(v.dropFirst(2), radix: 16) : Int(v)
         }
+        // `--four-cameras`: the headset's own mode for tracking controllers (mode 4), all
+        // four cameras' whole fisheye pictures. On trial: no picture for passthrough in it.
+        if trackHands, a.contains("--four-cameras") { return 4 }
         return trackHands ? (wideCameras ? 0x10 : 3) : nil
     }()
+    /// All four cameras' fisheye pictures at half size (mode 4).
+    private static var fourFisheyes: Bool { cameraMode == 4 }
     /// Camera mode 0x10 for the controllers and passthrough: the bottom cameras' raw fisheye
     /// pictures (about 170° across together, where modes 1 and 3 send rectified crops of 82°),
     /// without the top cameras. Their lens model is the core's `PSVR2_BOTTOM_FISHEYE`. The
@@ -1691,7 +1696,7 @@ if !open, passthroughForVideo {
                 let frame = HandTrackingWorker.Frame(counter: l.counter, exposureHostNs: l.exposureHostNs,
                     headOrientation: head.orientation.vector, headPosition: head.position, heightLift: usb?.heightLift ?? 0,
                     handOrientations: orientations, views: [left, right, top[0], top[1]], fisheyes: Self.bottomFisheyes,
-                    fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
+                    fourFisheyes: Self.fourFisheyes, fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
                 handExposureStaging.insert(frame, expected: expected, nowNs: nowNs)
             }
         }
@@ -1931,7 +1936,7 @@ if !open, passthroughForVideo {
                 guard let v = headset.cameraView(view), v.counter != cameraDumped[view] else { continue }
                 cameraDumped[view] = v.counter
                 var line = "frame \(v.counter) view \(view) t \(v.exposureHostNs) size \(v.width) \(v.height) spots"
-                for spot in v.spots.filter({ (4...450).contains($0.area) }).prefix(128) {
+                for spot in v.spots.filter({ ((Self.fourFisheyes ? 1 : 4)...450).contains($0.area) }).prefix(128) {
                     line += String(format: " %.2f,%.2f,%d,%d", spot.x, spot.y, spot.area, spot.peak)
                 }
                 // Each controller's orientation is its newest report's: `…-at` is when that

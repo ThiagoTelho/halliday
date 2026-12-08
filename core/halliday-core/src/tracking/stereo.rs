@@ -158,29 +158,29 @@ impl Camera {
 /// either mode is in the same frame.
 pub const PSVR2_BOTTOM_FISHEYE: [Camera; 2] = [
     Camera {
-        focal: 394.59,
-        cx: 493.88,
-        cy: 516.70,
+        focal: 388.84,
+        cx: 505.78,
+        cy: 507.20,
         rotation: [
             [0.96214, 0.07084, 0.26317],
             [0.00227, 0.96352, -0.26764],
             [-0.27253, 0.25811, 0.92688],
         ],
         place: [0.0; 3],
-        fisheye: Some([0.04338, -0.01803]),
+        fisheye: Some([0.02302, -0.00827]),
         size: [1000.0, 1016.0],
     },
     Camera {
-        focal: 398.65,
-        cx: 509.23,
-        cy: 511.17,
+        focal: 389.08,
+        cx: 510.07,
+        cy: 501.20,
         rotation: [
-            [0.96313, -0.07527, -0.25828],
-            [0.00323, 0.96323, -0.26867],
-            [0.26901, 0.25793, 0.92796],
+            [0.96721, -0.07732, -0.24190],
+            [0.01013, 0.96352, -0.26745],
+            [0.25376, 0.25623, 0.93271],
         ],
-        place: [0.0797, 0.0, 0.0],
-        fisheye: Some([0.02762, -0.01672]),
+        place: [0.07912, -0.00009, 0.00070],
+        fisheye: Some([0.02183, -0.00743]),
         size: [1000.0, 1016.0],
     },
 ];
@@ -223,6 +223,48 @@ pub const PSVR2_TOP: [Camera; 2] = [
         size: [640.0, 640.0],
     },
 ];
+
+/// The two top cameras as they really are (camera mode 4 sends all four cameras' whole fisheye
+/// pictures, 512 x 508 each, exposed so briefly that only the LEDs show): the left one, then the
+/// right one, in [`PSVR2_BOTTOM`]'s frame and in the bottom fisheyes' pixels (mode 4's pictures
+/// are half that size: a spot's place there is doubled first, [`MODE4_SCALE`]). Each looks about
+/// 40 degrees out to its side and 9 degrees above the pair's forward. Fitted from one capture of
+/// both controllers moved through everything an arm reaches: where the bottom pair placed a
+/// controller's LEDs against the spots a top camera saw of them, 25 600 and 25 500 sightings
+/// from 18 to 84 degrees off each axis, 0.55 and 0.57 px left over in mode 4's own pixels. The
+/// two were fitted apart and came out mirror images (focal lengths within a five-hundredth,
+/// places within 1 mm of each other's mirror).
+pub const PSVR2_TOP_FISHEYE: [Camera; 2] = [
+    Camera {
+        focal: 385.34,
+        cx: 498.93,
+        cy: 502.83,
+        rotation: [
+            [0.69659, 0.30315, 0.65028],
+            [-0.50293, 0.85271, 0.14124],
+            [-0.51168, -0.42544, 0.74645],
+        ],
+        place: [-0.02751, -0.06577, -0.02159],
+        fisheye: Some([0.03320, -0.01242]),
+        size: [1024.0, 1016.0],
+    },
+    Camera {
+        focal: 384.56,
+        cx: 514.10,
+        cy: 504.90,
+        rotation: [
+            [0.70901, -0.30689, -0.63491],
+            [0.50589, 0.84861, 0.15475],
+            [0.49129, -0.43092, 0.75693],
+        ],
+        place: [0.10652, -0.06611, -0.02055],
+        fisheye: Some([0.03677, -0.01304]),
+        size: [1024.0, 1016.0],
+    },
+];
+
+/// Camera mode 4's pictures against mode 0x10's: half as many pixels each way.
+pub const MODE4_SCALE: f32 = 2.0;
 
 impl StereoPair {
     /// The pair's two cameras, left then right, as cameras like any other.
@@ -468,6 +510,43 @@ mod tests {
             assert!((seen[0] - expected[0]).abs() < 1e-9 && (seen[1] - expected[1]).abs() < 1e-9);
         }
         assert_eq!(pair.cameras()[0].project([0.0, 0.0, -0.3]), None);
+    }
+
+    #[test]
+    fn the_top_fisheyes_are_mirror_images_looking_out_and_up() {
+        let [left, right] = PSVR2_TOP_FISHEYE;
+        for (camera, side) in [(left, -1.0), (right, 1.0)] {
+            for i in 0..3 {
+                for j in 0..3 {
+                    let d: f64 = (0..3)
+                        .map(|k| camera.rotation[i][k] * camera.rotation[j][k])
+                        .sum();
+                    assert!((d - if i == j { 1.0 } else { 0.0 }).abs() < 1e-3);
+                }
+            }
+            // Forward (the third row): out to its side, a little up (y runs down).
+            let forward = camera.rotation[2];
+            assert!(forward[0] * side > 0.4 && forward[1] < -0.3 && forward[2] > 0.6);
+            // A point comes back to its pixel through the lens.
+            let ray = camera.ray(300.0, 420.0);
+            let at = camera
+                .project(std::array::from_fn(|k| {
+                    camera.place[k] + {
+                        // The ray is in the camera's own axes: back to the pair's frame.
+                        (0..3).map(|j| camera.rotation[j][k] * ray[j]).sum::<f64>() * 0.4
+                    }
+                }))
+                .expect("in front");
+            assert!(
+                (at[0] - 300.0).abs() < 0.05 && (at[1] - 420.0).abs() < 0.05,
+                "{at:?}"
+            );
+        }
+        assert!((left.focal - right.focal).abs() < 2.0);
+        // Mirror images about the bottom pair's middle (the right bottom camera sits 79 mm
+        // along x).
+        assert!((left.place[0] + right.place[0] - 0.079).abs() < 0.003);
+        assert!((left.place[1] - right.place[1]).abs() < 0.002);
     }
 
     #[test]

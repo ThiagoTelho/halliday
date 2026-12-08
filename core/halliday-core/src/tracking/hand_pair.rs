@@ -1,7 +1,9 @@
 //! Transactional two-controller association over one immutable exposure.
 //! No change to Sense geometry, sensor orientation or the accepted game mount.
 
-use super::super::stereo::{PSVR2_BOTTOM, PSVR2_BOTTOM_PLACE, PSVR2_TOP};
+use super::super::stereo::{
+    MODE4_SCALE, PSVR2_BOTTOM, PSVR2_BOTTOM_PLACE, PSVR2_TOP, PSVR2_TOP_FISHEYE,
+};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -14,6 +16,113 @@ pub struct PairDiagnostics {
     pub conflicting_exposures: u64,
     pub ambiguous_exposures: u64,
     pub temporal_rejections: [u64; 2],
+}
+
+/// The part of the lean a fix finds that goes into the orientation the next exposures are
+/// fitted from. A controller's own orientation leans away from the truth while it is swung
+/// (nothing holds "up" then), by 5 to 10 degrees at the median and over 30 at worst in play;
+/// the solver holds the lean it is given and may not go past [`MAX_TILT`], so it was fitting
+/// from a wrong shape just when the hand moved most. Taken a part at a time, the lean left to
+/// find stays a degree or so (8 at worst), and a hand in play was found 85 to 96 % of the time
+/// instead of 81 to 92 (2026-12-08, three captures). What a fix reports is still the whole
+/// correction to the controller's own orientation.
+pub const LEAN_FEEDBACK: f64 = 0.3;
+/// … from fixes of at least this many sightings (the lean is only solved with as many).
+const LEAN_FEEDBACK_SIGHTINGS: usize = 8;
+
+/// A turn as a lean (a rotation about a level axis: its x and z) after a heading (about up).
+fn lean_and_heading(q: Quat) -> ([f32; 2], f32) {
+    let q = q.normalized();
+    let n = (q.w * q.w + q.y * q.y).sqrt();
+    if n < 1e-6 {
+        // Half a turn about a level axis: no heading to speak of.
+        return (
+            [std::f32::consts::PI * q.x, std::f32::consts::PI * q.z],
+            0.0,
+        );
+    }
+    let twist = Quat {
+        w: q.w / n,
+        x: 0.0,
+        y: q.y / n,
+        z: 0.0,
+    };
+    let mut swing = q * twist.conjugate();
+    if swing.w < 0.0 {
+        swing = Quat {
+            w: -swing.w,
+            x: -swing.x,
+            y: -swing.y,
+            z: -swing.z,
+        };
+    }
+    let half = (swing.x * swing.x + swing.y * swing.y + swing.z * swing.z).sqrt();
+    let scale = if half < 1e-6 {
+        2.0
+    } else {
+        2.0 * half.atan2(swing.w) / half
+    };
+    let mut heading = 2.0 * twist.y.atan2(twist.w);
+    if heading > std::f32::consts::PI {
+        heading -= std::f32::consts::TAU;
+    } else if heading < -std::f32::consts::PI {
+        heading += std::f32::consts::TAU;
+    }
+    ([swing.x * scale, swing.z * scale], heading)
+}
+
+/// For measuring: why a controller got no fix at the newest exposure.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Why {
+    #[default]
+    Found,
+    /// No report of the controller's orientation for this exposure.
+    NoOrientation,
+    /// No search ended with a fit at all; the points the bottom pair agreed on.
+    NoCandidate { points: usize },
+    /// The best fit was not good enough: LEDs, pixels left over, the heading's jump (degrees),
+    /// the distance (meters).
+    Refused {
+        leds: usize,
+        rms: f64,
+        jump: f64,
+        reach: f64,
+    },
+    /// A weak fit while the other controller's orientation was missing.
+    WeakAlone,
+    /// A fit waiting for a second exposure: a strong one is pending and this one is not.
+    AwaitStrong,
+    /// A fit waiting for a second exposure after a loss, a first sighting or a heading jump.
+    AwaitAcquire { leds: usize, lost: u32, jump: f64 },
+    /// A fit waiting for a second exposure because it is far from where the hand was going:
+    /// how far (meters), after how long (seconds), with how many LEDs.
+    AwaitJump { off: f64, dt: f64, leds: usize },
+    /// Both controllers' fits wanted the same LEDs and neither was clearly the better.
+    Ambiguous,
+}
+
+/// What [`PairedHandTracker::unheld`] found for one controller.
+#[derive(Clone, Copy, Debug)]
+pub struct Unheld {
+    /// In the camera's frame, meters.
+    pub position: V3,
+    pub sightings: usize,
+    /// Sightings in the left and the right picture.
+    pub in_view: [usize; 2],
+    pub rms: f64,
+    /// Its heading against the one the tracker holds, radians.
+    pub heading_off: f64,
+    pub tilt: [f64; 2],
+    pub strong: bool,
+    /// Started from one camera's picture, not from points both agree on.
+    pub alone: bool,
+    /// Points the two pictures agreed on in this exposure.
+    pub points: usize,
+    /// Exposures since the tracker's last fix of this controller, and whether it ever had one.
+    pub lost: u32,
+    pub settled: bool,
+    /// How far it is from the tracker's last fix, meters.
+    pub moved: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -64,8 +173,17 @@ pub struct PairedHandTracker {
     pending: [Option<Pending>; 2],
     last_frame: Option<u64>,
     fisheyes: bool,
+    /// Camera mode 4: all four cameras' whole fisheye pictures at half size.
+    four_fisheyes: bool,
     alignment: V3,
     diagnostics: PairDiagnostics,
+    /// The newest fix's sightings, per controller: view, LED, the spot's place in the picture.
+    sightings: [Vec<(usize, usize, [f64; 2])>; 2],
+    why: [Why; 2],
+    /// The turn each controller's orientation is given before it is fitted: the lean the
+    /// fixes so far found of it (see [`LEAN_FEEDBACK`]).
+    taken: [Quat; 2],
+    lean_feedback: f64,
 }
 
 impl Default for PairedHandTracker {
@@ -86,12 +204,20 @@ impl PairedHandTracker {
             pending: [None; 2],
             last_frame: None,
             fisheyes: false,
+            four_fisheyes: false,
             alignment: [0.; 3],
             diagnostics: PairDiagnostics::default(),
+            sightings: Default::default(),
+            why: [Why::Found; 2],
+            taken: [Quat::IDENTITY; 2],
+            lean_feedback: LEAN_FEEDBACK,
         }
     }
     fn configure(&mut self, fisheyes: bool, alignment: V3) {
+        let (four, feedback) = (self.four_fisheyes, self.lean_feedback);
         *self = Self::new();
+        self.four_fisheyes = four;
+        self.lean_feedback = feedback;
         self.fisheyes = fisheyes;
         self.alignment = alignment;
         for tracker in &mut self.trackers {
@@ -104,6 +230,35 @@ impl PairedHandTracker {
             self.configure(on, self.alignment);
         }
     }
+    /// How much of the lean a fix finds is taken into the orientation the next exposures are
+    /// fitted from (0 to 1; [`LEAN_FEEDBACK`] unless set, 0 for none). A change starts the
+    /// tracking over.
+    pub fn set_lean_feedback(&mut self, part: f64) {
+        let part = part.clamp(0.0, 1.0);
+        if self.lean_feedback != part {
+            self.configure(self.fisheyes, self.alignment);
+            self.lean_feedback = part;
+        }
+    }
+
+    /// Camera mode 4, the headset's own mode for tracking controllers: the bottom pair's
+    /// fisheyes and the two top cameras', each picture half the size of mode 0x10's. A change
+    /// starts the tracking over.
+    pub fn set_four_fisheyes(&mut self, on: bool) {
+        if self.four_fisheyes != on {
+            self.four_fisheyes = on;
+            self.configure(on || self.fisheyes, self.alignment);
+        }
+    }
+
+    fn top_cameras(&self) -> [Camera; 2] {
+        if self.four_fisheyes {
+            PSVR2_TOP_FISHEYE
+        } else {
+            PSVR2_TOP
+        }
+    }
+
     pub fn set_bottom_fisheye_alignment(&mut self, rotation: V3) -> bool {
         if !rotation.iter().all(|v| v.is_finite())
             || dot(rotation, rotation) > 5f64.to_radians().powi(2)
@@ -117,6 +272,106 @@ impl PairedHandTracker {
     }
     pub fn diagnostics(&self) -> PairDiagnostics {
         self.diagnostics
+    }
+
+    /// The LEDs the newest fix of a controller was made from: the view (0 and 1 the bottom
+    /// pair), the LED's number, and its spot's place in that picture. For fitting the cameras.
+    pub fn sightings(&self, hand: usize) -> &[(usize, usize, [f64; 2])] {
+        &self.sightings[hand]
+    }
+
+    /// For measuring: why each controller got no fix at the newest exposure.
+    pub fn why(&self) -> [Why; 2] {
+        self.why
+    }
+
+    /// For measuring, never for tracking: the best fit of each controller to one exposure's
+    /// spots with nothing held back (every heading tried, from the pair's vote and from each
+    /// camera alone, no memory of where the controller was), beside what the tracker holds.
+    /// Tells a controller that could not be seen from one the tracker failed to take.
+    pub fn unheld(&self, frame: &Frame) -> [Option<Unheld>; 2] {
+        let head = frame.head.unwrap_or(Quat::IDENTITY);
+        let world = PSVR2_BOTTOM.camera_from_world(head);
+        let seen = Seen::new(
+            &PSVR2_BOTTOM,
+            &frame.left,
+            &frame.right,
+            &[],
+            self.trackers[0].bottom.as_ref(),
+        );
+        std::array::from_fn(|hand| {
+            let tracker = &self.trackers[hand];
+            let imu = from_quat(frame.hands[hand]?);
+            let mut best: Option<(Solution, bool)> = None;
+            let mut take = |s: Option<Solution>, alone: bool| {
+                if let Some(s) = s
+                    && s.rms < MAX_RMS
+                    && best.as_ref().is_none_or(|(b, _)| {
+                        (s.sightings.len(), -s.rms) > (b.sightings.len(), -b.rms)
+                    })
+                {
+                    best = Some((s, alone));
+                }
+            };
+            for step in 0..60 {
+                let heading = tracker.heading + f64::from(step) * 6f64.to_radians();
+                take(
+                    tracker.fit(
+                        &seen,
+                        &world,
+                        &imu,
+                        heading,
+                        Search {
+                            start: None,
+                            radii: &RADII_SEARCH,
+                            hold: 0.0,
+                        },
+                    ),
+                    false,
+                );
+                let rotation = mul(&mul(&world, &turn_y(heading)), &imu);
+                let shape = Shape::new(&tracker.leds, &rotation);
+                for (camera, spots) in seen.cameras.iter().zip(&seen.spots) {
+                    if let Some(start) = vote_alone(camera, spots, &shape) {
+                        take(
+                            tracker.fit(
+                                &seen,
+                                &world,
+                                &imu,
+                                heading,
+                                Search {
+                                    start: Some(start),
+                                    radii: &RADII_SEARCH,
+                                    hold: 0.0,
+                                },
+                            ),
+                            true,
+                        );
+                    }
+                }
+            }
+            let (s, alone) = best?;
+            let turn = (s.heading - tracker.heading + std::f64::consts::PI)
+                .rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            Some(Unheld {
+                position: s.position,
+                sightings: s.sightings.len(),
+                in_view: [0, 1].map(|v| s.sightings.iter().filter(|x| x.view == v).count()),
+                rms: s.rms,
+                heading_off: turn,
+                tilt: s.tilt,
+                strong: s.strong_stereo(),
+                alone,
+                points: seen.points.len(),
+                lost: tracker.lost,
+                settled: tracker.settled,
+                moved: tracker.last.map(|last| {
+                    let d = sub(s.position, last);
+                    dot(d, d).sqrt()
+                }),
+            })
+        })
     }
 
     fn propose(&self, hand: usize, frame: &Frame, seen: &Seen, world: &M3) -> Candidate {
@@ -288,6 +543,7 @@ impl PairedHandTracker {
             && !s.strong_stereo()
         {
             self.diagnostics.temporal_rejections[hand] += 1;
+            self.why[hand] = Why::AwaitStrong;
             return false;
         }
         let heading_jump = (s.heading - self.trackers[hand].heading + std::f64::consts::PI)
@@ -298,6 +554,11 @@ impl PairedHandTracker {
                 || self.trackers[hand].lost >= SCAN_AFTER
                 || heading_jump.abs() > HEADING_JUMP);
         if expanded_acquisition && !self.confirmed(hand, frame, s, p) {
+            self.why[hand] = Why::AwaitAcquire {
+                leds: s.sightings.len(),
+                lost: self.trackers[hand].lost,
+                jump: heading_jump.to_degrees(),
+            };
             self.set_pending(hand, frame, s, p);
             return false;
         }
@@ -318,6 +579,11 @@ impl PairedHandTracker {
         // must not overwrite the old solver state on its first weak sighting.
         let discontinuous = dot(innovation, innovation) > 0.12f64.powi(2) || dt > 0.25;
         if discontinuous && !self.confirmed(hand, frame, s, p) {
+            self.why[hand] = Why::AwaitJump {
+                off: dot(innovation, innovation).sqrt(),
+                dt,
+                leds: s.sightings.len(),
+            };
             self.set_pending(hand, frame, s, p);
             return false;
         }
@@ -380,11 +646,48 @@ impl PairedHandTracker {
         }
         self.last_frame = Some(frame.t_ns);
         self.diagnostics.exposures += 1;
+        // Mode 4's pictures are half size: its spots are put in the full pictures' pixels,
+        // which every camera's numbers and every distance in pixels here are in.
+        let turned;
+        let frame = if self.taken != [Quat::IDENTITY; 2] {
+            turned = Frame {
+                hands: std::array::from_fn(|h| {
+                    frame.hands[h].map(|q| (self.taken[h] * q).normalized())
+                }),
+                ..frame.clone()
+            };
+            &turned
+        } else {
+            frame
+        };
+        let doubled;
+        let frame = if self.four_fisheyes {
+            let grow = |spots: &[Spot]| -> Vec<Spot> {
+                spots
+                    .iter()
+                    .map(|s| Spot {
+                        x: s.x * MODE4_SCALE,
+                        y: s.y * MODE4_SCALE,
+                        area: (s.area as f32 * MODE4_SCALE * MODE4_SCALE) as u32,
+                    })
+                    .collect()
+            };
+            doubled = Frame {
+                left: grow(&frame.left),
+                right: grow(&frame.right),
+                top: [grow(&frame.top[0]), grow(&frame.top[1])],
+                ..frame.clone()
+            };
+            &doubled
+        } else {
+            frame
+        };
         let head = frame.head.unwrap_or(Quat::IDENTITY);
         let world = PSVR2_BOTTOM.camera_from_world(head);
+        let top = self.top_cameras();
         let others = [
-            (PSVR2_TOP[0], frame.top[0].as_slice()),
-            (PSVR2_TOP[1], frame.top[1].as_slice()),
+            (top[0], frame.top[0].as_slice()),
+            (top[1], frame.top[1].as_slice()),
         ];
         let seen = Seen::new(
             &PSVR2_BOTTOM,
@@ -426,15 +729,34 @@ impl PairedHandTracker {
                 && !Self::equivalent(&a, &b, accepted_a, accepted_b);
             let no_confirmed_owner =
                 sa == 0. && sb == 0. && !Self::equivalent(&a, &b, [true; 2], [true; 2]);
-            if ambiguous || no_confirmed_owner {
+            // Neither fit is confirmed yet, but one stands on many LEDs in both pictures and
+            // the other on a few of the same ones: the strong one goes on to be confirmed by
+            // the next exposure. Put aside with the weak one, it never was: a hand that came
+            // back turned stayed lost for as long as the other tracker kept taking a few of
+            // its LEDs for an unlit controller.
+            let strong: [bool; 2] = std::array::from_fn(|i| {
+                independent[i]
+                    .solution
+                    .as_ref()
+                    .is_some_and(Solution::strong_stereo)
+            });
+            let one_strong = sa == 0. && sb == 0. && strong[0] != strong[1];
+            if (ambiguous || no_confirmed_owner) && !one_strong {
                 self.diagnostics.ambiguous_exposures += 1;
                 for hand in 0..2 {
                     self.rejected(hand);
                     self.pending[hand] = None;
                 }
+                self.why = [Why::Ambiguous; 2];
                 return [None; 2];
             }
-            if sa >= sb { a } else { b }
+            if one_strong {
+                if strong[0] { a } else { b }
+            } else if sa >= sb {
+                a
+            } else {
+                b
+            }
         } else if independent[0].solution.is_some() {
             [
                 independent[0].clone(),
@@ -448,22 +770,55 @@ impl PairedHandTracker {
         } else {
             independent
         };
+        let points = seen.points.len();
         let mut fixes = [None; 2];
         for (hand, candidate) in selected.into_iter().enumerate() {
             if let Some(s) = candidate.solution {
                 if self.temporal(hand, frame, &s) {
                     self.trackers[hand] = candidate.tracker;
+                    self.sightings[hand] =
+                        s.sightings.iter().map(|v| (v.view, v.led, v.at)).collect();
+                    self.why[hand] = Why::Found;
+                    // What is reported is the whole correction to the controller's own
+                    // orientation: the lean and heading found now, after the turn taken before.
+                    let heading = Quat::from_axis_angle([0.0, 1.0, 0.0], s.heading as f32);
+                    let lean = |part: f64| {
+                        Quat::from_rotation_vector([
+                            (s.tilt[0] * part) as f32,
+                            0.0,
+                            (s.tilt[1] * part) as f32,
+                        ])
+                    };
+                    let (tilt, whole) = lean_and_heading(lean(1.0) * heading * self.taken[hand]);
                     fixes[hand] = Some(Fix {
                         position: s.position.map(|v| v as f32),
-                        heading: s.heading as f32,
-                        tilt: s.tilt.map(|v| v as f32),
+                        heading: whole,
+                        tilt,
                         sightings: s.sightings.len() as u32,
                         rms: s.rms as f32,
                     });
+                    if self.lean_feedback > 0.0 && s.sightings.len() >= LEAN_FEEDBACK_SIGHTINGS {
+                        self.taken[hand] = (heading.conjugate()
+                            * lean(self.lean_feedback)
+                            * heading
+                            * self.taken[hand])
+                            .normalized();
+                        self.trackers[hand].lean_absorbed(self.lean_feedback);
+                    }
                 } else {
                     self.rejected(hand);
                 }
             } else {
+                self.why[hand] = match (frame.hands[hand], candidate.tracker.refused) {
+                    (None, _) => Why::NoOrientation,
+                    (_, Some((leds, rms, jump, reach))) => Why::Refused {
+                        leds,
+                        rms,
+                        jump: jump.to_degrees(),
+                        reach,
+                    },
+                    _ => Why::NoCandidate { points },
+                };
                 self.trackers[hand] = candidate.tracker;
                 // A nonscan/missing exposure is no new evidence against the
                 // provisional fit. Retain it only to its existing 100 ms deadline;
@@ -651,5 +1006,174 @@ mod tests {
                 "Both known orientations preserve ordinary weak continuation"
             );
         }
+    }
+
+    #[test]
+    fn a_turn_is_told_apart_into_its_lean_and_its_heading() {
+        for (tilt, heading) in [
+            ([0.5f32, -0.3], 1.2f32),
+            ([0.0, 0.0], -2.9),
+            ([-1.4, 0.2], 0.0),
+        ] {
+            let q = Quat::from_rotation_vector([tilt[0], 0.0, tilt[1]])
+                * Quat::from_axis_angle([0.0, 1.0, 0.0], heading);
+            let (found, turn) = lean_and_heading(q);
+            assert!((turn - heading).abs() < 1e-4, "{turn} for {heading}");
+            assert!(
+                (found[0] - tilt[0]).abs() < 1e-4 && (found[1] - tilt[1]).abs() < 1e-4,
+                "{found:?} for {tilt:?}"
+            );
+        }
+    }
+
+    /// One controller in front of the rectified pair, its own orientation leaning away from
+    /// the truth a little more every exposure, as it does in play.
+    fn leaning_away(feedback: f64) -> (Option<Fix>, V3, f32) {
+        let pair = PSVR2_BOTTOM;
+        let world = pair.camera_from_world(Quat::IDENTITY);
+        let leds = crate::tracking::leds::sense_leds(Hand::Right);
+        let mut tracker = PairedHandTracker::new();
+        tracker.set_lean_feedback(feedback);
+        let truth = Quat::from_rotation_vector([-0.3, 0.3, 0.2]);
+        let p = [0.05, -0.02, 0.3];
+        let (mut last, mut lean) = (None, 0.0f32);
+        for i in 0..400u64 {
+            // To 0.8 rad (46 degrees) over the first 320 exposures, then steady.
+            lean = 0.0025 * i.min(320) as f32;
+            // The controller's own orientation is the truth with that lean taken off.
+            let own = Quat::from_rotation_vector([-lean, 0.0, 0.0]) * truth;
+            let shape = Shape::new(&leds, &mul(&world, &from_quat(truth)));
+            let mut views = [Vec::new(), Vec::new()];
+            for k in 0..LED_COUNT {
+                let at = add(shape.places[k], p);
+                if -dot(shape.facings[k], at) / dot(at, at).sqrt() < 0.3 {
+                    continue;
+                }
+                for (view, xy) in pair.project(at).iter().enumerate() {
+                    views[view].push(Spot {
+                        x: xy[0] as f32,
+                        y: xy[1] as f32,
+                        area: 30,
+                    });
+                }
+            }
+            let [left, right] = views;
+            let fixes = tracker.update_frame(&Frame {
+                counter: i,
+                t_ns: 1_000_000_000 + i * 16_666_667,
+                left,
+                right,
+                top: [Vec::new(), Vec::new()],
+                hands: [None, Some(own)],
+                hands_at: [None; 2],
+                head: Some(Quat::IDENTITY),
+                head_position: Some([0.0; 3]),
+            });
+            last = fixes[1];
+        }
+        (last, p, lean)
+    }
+
+    #[test]
+    fn a_lean_past_what_one_fit_may_find_is_followed_a_part_at_a_time() {
+        let (fix, p, lean) = leaning_away(LEAN_FEEDBACK);
+        let fix = fix.expect("the controller is still found");
+        // The whole correction is reported, though no fit may lean past MAX_TILT.
+        assert!(lean > MAX_TILT as f32 + 0.15);
+        assert!(
+            (fix.tilt[0] - lean).abs() < 0.03 && fix.tilt[1].abs() < 0.03,
+            "{fix:?}"
+        );
+        for (found, real) in fix.position.iter().zip(p) {
+            assert!((f64::from(*found) - real).abs() < 0.003, "{fix:?}");
+        }
+        // Without the feedback the lean stops at the limit, and the fit with it.
+        let (fix, _, _) = leaning_away(0.0);
+        assert!(
+            fix.is_none_or(|f| f.tilt[0] <= MAX_TILT as f32 + 1e-3 && f.rms > 1.0),
+            "{fix:?}"
+        );
+    }
+
+    /// Camera mode 4's pictures of one controller: each LED that faces a camera, through
+    /// that camera's own lens, at half size.
+    fn half_size_pictures(hand: Hand, truth: Quat, p: V3) -> [Vec<Spot>; 4] {
+        let world = PSVR2_BOTTOM.camera_from_world(Quat::IDENTITY);
+        let shape = Shape::new(
+            &crate::tracking::leds::sense_leds(hand),
+            &mul(&world, &from_quat(truth)),
+        );
+        let cameras = [
+            crate::tracking::stereo::PSVR2_BOTTOM_FISHEYE[0],
+            crate::tracking::stereo::PSVR2_BOTTOM_FISHEYE[1],
+            PSVR2_TOP_FISHEYE[0],
+            PSVR2_TOP_FISHEYE[1],
+        ];
+        cameras.map(|camera| {
+            (0..LED_COUNT)
+                .filter(|&k| shape.faces(k, p, camera.place))
+                .filter_map(|k| camera.project(add(shape.places[k], p)))
+                .filter(|at| {
+                    (0.0..camera.size[0]).contains(&at[0]) && (0.0..camera.size[1]).contains(&at[1])
+                })
+                .map(|at| Spot {
+                    x: at[0] as f32 / MODE4_SCALE,
+                    y: at[1] as f32 / MODE4_SCALE,
+                    area: 6,
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_controller_is_found_in_the_four_half_size_pictures() {
+        let truth = Quat::from_rotation_vector([-0.3, 0.3, 0.2]);
+        let p = [0.05, -0.02, 0.3];
+        let mut tracker = PairedHandTracker::new();
+        tracker.set_four_fisheyes(true);
+        let mut last = None;
+        for i in 0..30u64 {
+            let [left, right, top_left, top_right] = half_size_pictures(Hand::Right, truth, p);
+            last = tracker.update_frame(&Frame {
+                counter: i,
+                t_ns: 1_000_000_000 + i * 16_666_667,
+                left,
+                right,
+                top: [top_left, top_right],
+                hands: [None, Some(truth)],
+                hands_at: [None; 2],
+                head: Some(Quat::IDENTITY),
+                head_position: Some([0.0; 3]),
+            })[1];
+        }
+        let fix = last.expect("found in mode 4's pictures");
+        for (found, real) in fix.position.iter().zip(p) {
+            assert!((f64::from(*found) - real).abs() < 0.003, "{fix:?}");
+        }
+        // The same spots read as full-size pictures are no controller anywhere near.
+        let mut full = PairedHandTracker::new();
+        full.set_bottom_fisheyes(true);
+        let mut near = false;
+        for i in 0..30u64 {
+            let [left, right, _, _] = half_size_pictures(Hand::Right, truth, p);
+            let fix = full.update_frame(&Frame {
+                counter: i,
+                t_ns: 1_000_000_000 + i * 16_666_667,
+                left,
+                right,
+                top: [Vec::new(), Vec::new()],
+                hands: [None, Some(truth)],
+                hands_at: [None; 2],
+                head: Some(Quat::IDENTITY),
+                head_position: Some([0.0; 3]),
+            })[1];
+            near |= fix.is_some_and(|f| {
+                f.position
+                    .iter()
+                    .zip(p)
+                    .all(|(a, b)| (f64::from(*a) - b).abs() < 0.02)
+            });
+        }
+        assert!(!near);
     }
 }

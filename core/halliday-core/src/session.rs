@@ -552,10 +552,15 @@ mod usb {
         } else {
             (pixels, header.width, header.height)
         };
-        let options = BlobOptions {
+        let mut options = BlobOptions {
             threshold: shared.camera_threshold.load(Ordering::Acquire) as u8,
             ..Default::default()
         };
+        // Mode 4's pictures are half size and all but black: an LED at arm's length is a
+        // pixel or two there.
+        if header.kind == 4 || header.kind == 5 {
+            options.min_area = 1;
+        }
         let halves = if bc4 {
             // About 1000 of each picture's 1024 columns are picture; the rest is padding.
             let across = camera::BC4_PICTURE_WIDTH;

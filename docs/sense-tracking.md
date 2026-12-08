@@ -26,6 +26,14 @@ image-processing modules.
   during a game toggles the dashboard. Digital trigger contact stays separate
   from analog travel.
 
+Since 2026-12-08 (measured on captures of play; docs/ROADMAP.md W11 "E.2 in detail", "In
+play"): the generic lens numbers were fitted again, on another headset than the recorded
+profile's, whose recording still needs its measured alignment; fits of many LEDs may leave more
+over (a fast hand smears its lights); the lean a fix finds is fed back a part at a time
+(`LEAN_FEEDBACK`); and of two unconfirmed fits wanting the same LEDs the strong one goes on to
+be confirmed. The recorded-data tests that asked for a reference fit leaving more than 1.2 px
+now ask for its support only: the new numbers fit that recording to under half a pixel.
+
 [Camera profile format and recorded-data validation](camera-tracking-calibration.md)
 and [AIM transform derivation](controller-alignment.md) describe the boundaries.
 The shared game frame is aim-derived; it does not implement a distinct anatomical

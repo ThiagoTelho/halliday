@@ -23,6 +23,8 @@ final class HandTrackingWorker: @unchecked Sendable {
         /// Bottom left/right first, then optional top left/right, as in halliday_hand_update.
         let views: [[Spot]]
         let fisheyes: Bool
+        /// Camera mode 4: all four cameras' fisheye pictures, half size.
+        var fourFisheyes = false
         /// Right tracking-camera-local rotation vector, radians; identity without a profile.
         var fisheyeAlignment: SIMD3<Float> = .zero
         /// Coherent head-tracker discontinuity token; zero is legacy/unknown.
@@ -51,6 +53,7 @@ final class HandTrackingWorker: @unchecked Sendable {
 
     private struct Geometry: Equatable {
         let fisheyes: Bool
+        let fourFisheyes: Bool
         let alignment: SIMD3<Float>
         var trackingGeneration: UInt64
         init?(_ frame: Frame) {
@@ -59,6 +62,7 @@ final class HandTrackingWorker: @unchecked Sendable {
             guard a.x.isFinite, a.y.isFinite, a.z.isFinite,
                   a.x * a.x + a.y * a.y + a.z * a.z <= limit * limit else { return nil }
             fisheyes = frame.fisheyes
+            fourFisheyes = frame.fourFisheyes
             alignment = a
             trackingGeneration = frame.trackingGeneration
         }
@@ -66,7 +70,7 @@ final class HandTrackingWorker: @unchecked Sendable {
             if trackingGeneration == 0 { trackingGeneration = old?.trackingGeneration ?? 0 }
         }
         func changes(from old: Geometry) -> Bool {
-            fisheyes != old.fisheyes || alignment != old.alignment ||
+            fisheyes != old.fisheyes || fourFisheyes != old.fourFisheyes || alignment != old.alignment ||
                 (trackingGeneration != 0 && old.trackingGeneration != 0 &&
                  trackingGeneration != old.trackingGeneration)
         }
@@ -202,6 +206,7 @@ final class HandTrackingWorker: @unchecked Sendable {
                 guard let opened = halliday_hand_pair_open() else { reset(); return [] }
                 handle = opened
                 halliday_hand_pair_set_fisheyes(opened, nextGeometry.fisheyes)
+                halliday_hand_pair_set_four_fisheyes(opened, nextGeometry.fourFisheyes)
                 let a = nextGeometry.alignment
                 guard halliday_hand_pair_set_fisheye_alignment(opened, [a.x, a.y, a.z]) else { reset(); return [] }
             }

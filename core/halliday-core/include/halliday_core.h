@@ -180,6 +180,7 @@ typedef struct HallidayHandPair HallidayHandPair;
 HallidayHandPair *halliday_hand_pair_open(void);
 void halliday_hand_pair_close(HallidayHandPair *pair);
 void halliday_hand_pair_set_fisheyes(const HallidayHandPair *pair, bool on);
+void halliday_hand_pair_set_four_fisheyes(const HallidayHandPair *pair, bool on);
 bool halliday_hand_pair_set_fisheye_alignment(const HallidayHandPair *pair, const float *rotation);
 uint32_t halliday_hand_pair_update(const HallidayHandPair *pair, uint64_t exposure_ns,
     const float *head, const float *head_position, const float *controllers, uint32_t controller_mask,

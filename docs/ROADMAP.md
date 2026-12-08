@@ -468,6 +468,57 @@ agreed to 15: −38 mm right, −1 mm up, −90 mm back of the head's point. Sid
 built in; the height 16 mm above `PSVR2_BOTTOM_PLACE`'s, which is left as it is until a third
 capture says which.
 
+**In play (2026-12-07 and 08).** Since 2026-12-07 the controllers' tracking is the first
+priority: it is what stands between a person and a fast game. The benchmark is a capture of real
+play (`--camera-dump`, which holds every exposure's spots, every controller report and every fix
+and pose given), replayed by `halliday-probe hands-pair FILE` through the tracker the app uses:
+how often each hand is found, how long each loss lasts, how far a fix jumps. `--lost` lists every
+exposure a hand got no fix in, with the spots each camera holds that the other hand's fix did
+not use and why the tracker gave none (`Why`); `--gravity` checks both orientations against the
+accelerometer where a controller pauses; `--feed PART` sets the lean feedback; `--sightings FILE`
+writes every fix's LEDs for fitting the lenses. The found rate moves by a few points on tiny
+changes: a gain counts when several captures show it. What was built, all measured on four
+captures of a fast rhythm game (two to ten minutes each):
+
+- *The lenses fitted again* from play (`PSVR2_BOTTOM_FISHEYE`; the passthrough's copy in
+  `HeadsetAdapter.swift` is checked against it by `tools/test-passthrough-lens.sh`), and the two
+  top cameras' own lenses (`PSVR2_TOP_FISHEYE`).
+- *Camera mode 4* (`--four-cameras`): the headset's own mode for tracking controllers, all four
+  cameras' whole fisheye pictures at half size (`MODE4_SCALE`), exposed so briefly that only the
+  LEDs show. Not the default yet: it carries no picture for passthrough.
+- *While a hand was lost its lights were still in the pictures* in about three of four lost
+  exposures: the solver put fits aside or proposed none. A fit of 12 or more LEDs may now leave
+  4 px over (2 for fewer: wider there took wrong fits), a search without a known place 2.4 px
+  with as many, and two spots are one point when their rows are within 3 px (1.5 before; 5 pairs
+  lamps and reflections). A fast hand smears its lights.
+- *The lean feedback* (`LEAN_FEEDBACK` in `tracking/hand_pair.rs`): a controller's own
+  orientation leans away from the truth while it is swung, 5 to 10 degrees at the median and
+  over 30 at worst; the solver holds the lean it is given and may not go past `MAX_TILT`. Three
+  tenths of the lean each fix finds now go into the orientation the next exposures are fitted
+  from, so the lean left to find stays about a degree. A fix still reports the whole correction.
+- *Two unconfirmed fits wanting the same LEDs*: the one standing on many LEDs in both pictures
+  goes on to be confirmed. Put aside with the weak one, a hand that came back turned stayed lost
+  while the other tracker took a few of its LEDs for an unlit controller.
+- *Between reports* (`sense.rs`, with "Controller motion compensation" in Settings, on by
+  default, for a link that sends reports often enough not to need it): the turn between two
+  reports follows the curve through three, and the cameras' correction is taken at once when it
+  is large (`CameraOrientationCorrection`). macOS keeps two controllers at 15 ms a report
+  (7.5 ms only for one controller alone with Game Mode on); thinned to 15 ms, a recording of 800
+  reports a second drifted 0.62 degrees per half second on straight lines and 0.17 on the curve.
+
+Found, left and right hand, replayed: 81.8 and 89.3 % before, 87.8 and 93.5 % after, on the
+longest capture; in the app, worn, 79.6 and 83.2 % in the session before and 89.8 and 88.6 % in
+the one after (the first in which a fast song was playable, by the person playing). Steps over
+8 m/s between neighbouring fixes: none to 7 in some 33 000, before and after.
+
+Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
+camera with the orientation known); a lost hand is parked instead of carried on along its
+motion; the app finds a hand about 3 points less often than the replay of the same session; the
+lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
+reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
+2 degrees); the camera numbers are one headset's (another's recording still needs its measured
+alignment: per-headset calibration from the LEDs is the fix).
+
 **Next, in this order** (deferred on 2026-11-12 by the user, behind W15: the tracking works as it is).
 
 1. ✅ **Live in the app** (2026-11-12; stage 4 in the table above). Still on the app's main

@@ -182,6 +182,27 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   (`HEADING_JUMP`, `RESCAN_AFTER`: four LEDs a picture fitted the ring turned 90 to 160°, 5 to
   16 % of all fixes worn); the lean the solver finds (`HallidayHandFix.tilt`) turns the pointer
   too (`AppDelegate.seenLean`), not only the heading.
+- Controllers in play (ROADMAP W11 "E.2 in detail", "In play"; the first priority since
+  2026-12-07): the benchmark is a capture of real play replayed by `halliday-probe hands-pair
+  FILE [--lost] [--gravity] [--feed PART] [--list] [--sightings FILE] [--alignment X,Y,Z]`
+  through `PairedHandTracker`: how often each hand is found, each loss's length, jumps. Run it
+  on every capture in `recordings/cameras/play-*.txt` before and after any change to the solver,
+  and keep a change only when several captures gain: the found rate moves by a few points on
+  tiny changes. `--lost` says for every exposure without a fix why (`Why` in `hand_pair.rs`)
+  and how many spots each camera holds that the other hand did not use. Camera mode 4
+  (`--four-cameras`): all four cameras' whole fisheyes at half size (`MODE4_SCALE`,
+  `PSVR2_TOP_FISHEYE`), the headset's own tracking mode, not the default (no passthrough
+  picture in it). In the solver: `MANY_SIGHTINGS` (12 LEDs may leave `MAX_RMS_MANY` 4 px over,
+  `SCAN_RMS_MANY` 2.4 in a search; fewer LEDs stay at 2 and 1.15: wider there took wrong
+  fits), `PAIR_ROWS` 3 px, `LEAN_FEEDBACK` (three tenths of each fix's lean go into the
+  orientation the next exposures are fitted from; a fix reports the whole correction, so the
+  app is unchanged), and of two unconfirmed fits wanting the same LEDs the strong one goes on.
+  Between reports: `sense.rs` follows the curve through three reports (`curve_turn`), and the
+  cameras' correction is taken whole when large (`CameraOrientationCorrection`); both behind
+  `Settings.senseMotionCompensation` ("Controller motion compensation", on; for a link that
+  reports often enough not to need it). macOS holds two controllers at 15 ms a report, and no
+  call from an app changes that. The passthrough's lens numbers (`HeadsetAdapter.swift`) are
+  checked against the core's by `tools/test-passthrough-lens.sh`.
 - The bottom cameras' whole field (camera mode 0x10, the default since 2026-11-13; `--narrow-cameras`
   for mode 3's four crops; ROADMAP W11 E.2): modes 1 and 3 send rectified crops of 82°; mode 0x10 sends the two bottom cameras' raw
   fisheye pictures (BC4, `camera::decode_bc4`, about 1000 × 1016 each, one above the other),

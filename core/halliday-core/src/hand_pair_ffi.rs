@@ -36,6 +36,22 @@ pub unsafe extern "C" fn halliday_hand_pair_set_fisheyes(
             .set_bottom_fisheyes(on);
     }
 }
+/// Camera mode 4: all four cameras' fisheye pictures at half size.
+/// # Safety
+/// Null or a live handle. This resets both optical tracks on a geometry change.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halliday_hand_pair_set_four_fisheyes(
+    handle: *const HallidayHandPair,
+    on: bool,
+) {
+    if let Some(handle) = unsafe { handle.as_ref() } {
+        handle
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_four_fisheyes(on);
+    }
+}
 /// # Safety
 /// Null or live handle; rotation is null or3 readable floats.
 #[unsafe(no_mangle)]
