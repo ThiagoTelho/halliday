@@ -165,6 +165,7 @@ impl Rig {
             | op::SET_CONNECTION_ENCRYPTION
             | op::REMOTE_NAME_REQUEST
             | op::SWITCH_ROLE
+            | op::QOS_SETUP
             | op::DISCONNECT => status(opcode, 0),
             _ => complete(opcode, &[0]),
         }
@@ -889,4 +890,98 @@ fn forgetting_a_controller_drops_its_key_and_its_link() {
     assert_eq!(rig.notes, [Note::KeysChanged]);
     assert!(rig.host.keys().0.is_empty());
     assert_eq!(rig.sent(op::DISCONNECT).len(), 1);
+}
+
+/// The adapter's word on a request to poll a link often.
+fn qos_complete(status: u8, handle: u16, latency_us: u32) -> Vec<u8> {
+    let mut p = vec![status];
+    p.extend_from_slice(&handle.to_le_bytes());
+    p.extend_from_slice(&[0x00, 0x02]);
+    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&latency_us.to_le_bytes());
+    p.extend_from_slice(&u32::MAX.to_le_bytes());
+    p
+}
+
+fn latency_asked(command: &[u8]) -> (u16, u32) {
+    // Handle, flags, service type, token rate, peak bandwidth, latency.
+    (
+        u16::from_le_bytes([command[0], command[1]]),
+        u32::from_le_bytes([command[12], command[13], command[14], command[15]]),
+    )
+}
+
+// The 24 ms holes in one hand's reports (docs/sense-adapter.md): a link left at the
+// adapter's default poll interval, 25 ms, is left alone that long whenever its controller
+// has no report ready at a poll.
+#[test]
+fn an_announced_controllers_link_is_asked_to_be_polled_often() {
+    let mut rig = Rig::up(vec![key(LEFT, LEFT_NAME)]);
+    rig.connects(LEFT, 0x0C, true);
+    assert!(
+        rig.sent(op::QOS_SETUP).is_empty(),
+        "not while the link is still being set up"
+    );
+    rig.controller_opens(0x0C, PSM_CONTROL, 0x50);
+    rig.controller_opens(0x0C, PSM_INTERRUPT, 0x51);
+    let asked = rig.sent(op::QOS_SETUP);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(latency_asked(asked[0]), (0x0C, POLL_LATENCIES_US[0]));
+    assert_eq!(asked[0][3], 0x02, "guaranteed, so the latency counts");
+    rig.event(ev::QOS_SETUP_COMPLETE, &qos_complete(0, 0x0C, 3_750));
+    rig.wait(2_000 * MS);
+    assert_eq!(rig.sent(op::QOS_SETUP).len(), 1, "accepted: asked once");
+}
+
+#[test]
+fn a_poll_interval_the_adapter_refuses_is_followed_by_the_next_and_then_left() {
+    let mut rig = Rig::up(vec![key(LEFT, LEFT_NAME)]);
+    rig.connects(LEFT, 0x0C, true);
+    // Refused at once the first time, and by its completion event every time after.
+    rig.refuse = Some((op::QOS_SETUP, 0x12));
+    rig.controller_opens(0x0C, PSM_CONTROL, 0x50);
+    rig.controller_opens(0x0C, PSM_INTERRUPT, 0x51);
+    rig.wait(100 * MS);
+    for n in 2..=POLL_LATENCIES_US.len() {
+        let asked = rig.sent(op::QOS_SETUP);
+        assert_eq!(asked.len(), n);
+        assert_eq!(latency_asked(asked[n - 1]).1, POLL_LATENCIES_US[n - 1]);
+        rig.event(ev::QOS_SETUP_COMPLETE, &qos_complete(0x12, 0x0C, 0));
+        rig.wait(100 * MS);
+    }
+    rig.wait(5_000 * MS);
+    assert_eq!(rig.sent(op::QOS_SETUP).len(), POLL_LATENCIES_US.len());
+    // The controller stays connected whatever the adapter said.
+    assert!(
+        rig.notes
+            .iter()
+            .all(|n| !matches!(n, Note::Disconnected { .. }))
+    );
+}
+
+#[test]
+fn each_of_two_controllers_gets_its_own_request_and_none_when_switched_off() {
+    let mut rig = Rig::up(vec![key(LEFT, LEFT_NAME), key(RIGHT, RIGHT_NAME)]);
+    rig.connects(LEFT, 0x0C, true);
+    rig.controller_opens(0x0C, PSM_CONTROL, 0x50);
+    rig.controller_opens(0x0C, PSM_INTERRUPT, 0x51);
+    rig.event(ev::QOS_SETUP_COMPLETE, &qos_complete(0, 0x0C, 3_750));
+    rig.connects(RIGHT, 0x0D, true);
+    rig.controller_opens(0x0D, PSM_CONTROL, 0x52);
+    rig.controller_opens(0x0D, PSM_INTERRUPT, 0x53);
+    let asked: Vec<u16> = rig
+        .sent(op::QOS_SETUP)
+        .iter()
+        .map(|c| latency_asked(c).0)
+        .collect();
+    assert_eq!(asked, [0x0C, 0x0D]);
+
+    let mut rig = Rig::up(vec![key(LEFT, LEFT_NAME)]);
+    rig.host.quick_poll = false;
+    rig.connects(LEFT, 0x0C, true);
+    rig.controller_opens(0x0C, PSM_CONTROL, 0x50);
+    rig.controller_opens(0x0C, PSM_INTERRUPT, 0x51);
+    rig.wait(1_000 * MS);
+    assert!(rig.sent(op::QOS_SETUP).is_empty());
 }

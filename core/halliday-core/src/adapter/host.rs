@@ -7,7 +7,8 @@
 //! pairing mode when asked (`set_pairing`), pairs without a PIN and keeps the link key
 //! (`Keys`), takes the lead of every link (as the secondary on two links the adapter splits
 //! its time between them: a 24 ms hole in the reports every 44 ms), forbids sniff mode, opens
-//! or accepts the HID profile's two channels and passes reports both ways.
+//! or accepts the HID profile's two channels, asks for each link to be polled often
+//! (`POLL_LATENCIES_US`) and passes reports both ways.
 
 use super::hci::{self, Address, ev, op};
 use super::realtek;
@@ -241,6 +242,17 @@ const PATIENCE_NS: i64 = 400_000_000;
 const RETRY_NS: i64 = 400_000_000;
 const TRIES: u8 = 8;
 
+/// How long a link may go unpolled, in microseconds, asked of the adapter once a controller
+/// is announced (HCI QoS Setup; the adapter makes it the link's poll interval, whose
+/// default is 40 slots, 25 ms). A controller makes a report only when it can send one, about
+/// every 2.5 ms with two controllers; when it has none ready at a poll the adapter leaves
+/// the link alone until that interval is up and gives the other controller every slot: a
+/// 24 ms hole in one hand's reports, about three a second (captures of play, 2026-12-08:
+/// the other hand sent 16 to 18 reports inside each hole, twice its usual rate). The
+/// shortest interval Bluetooth allows is 6 slots, 3.75 ms; an adapter that refuses one
+/// figure is asked for the next, and one that refuses all keeps its default.
+pub const POLL_LATENCIES_US: [u32; 4] = [2_500, 3_750, 5_000, 10_000];
+
 struct Link {
     handle: u16,
     address: Address,
@@ -252,6 +264,11 @@ struct Link {
     role_at_ns: i64,
     role_asked: bool,
     policy_set: bool,
+    /// Which of `POLL_LATENCIES_US` is next to ask for, whether one is being asked, and
+    /// whether the asking is over (accepted, or all refused).
+    poll_rung: usize,
+    poll_asked: bool,
+    poll_done: bool,
     encrypted: bool,
     auth_asked: bool,
     auth_at_ns: i64,
@@ -306,6 +323,8 @@ pub struct Host {
     heard: Vec<(Address, String)>,
     roles: Vec<(Address, bool)>,
     now_ns: i64,
+    /// Ask for each link to be polled often (on; off to compare).
+    pub quick_poll: bool,
 }
 
 impl Host {
@@ -337,6 +356,7 @@ impl Host {
             heard: Vec::new(),
             roles: Vec::new(),
             now_ns: 0,
+            quick_poll: true,
         };
         host.send(op::RESET, &[]);
         host
@@ -582,6 +602,48 @@ impl Host {
                 self.notes.push_back(Note::Connected { hand, address });
             }
         }
+        // Polled often, asked last: nothing of a link's setup waits for it.
+        let l = &self.links[i];
+        if self.quick_poll && l.announced && l.central && !l.poll_asked && !l.poll_done {
+            match POLL_LATENCIES_US.get(l.poll_rung) {
+                Some(&latency) => {
+                    let mut p = handle.to_le_bytes().to_vec();
+                    p.push(0x00); // flags
+                    p.push(0x02); // guaranteed: the latency is meant
+                    p.extend_from_slice(&0u32.to_le_bytes()); // token rate: not said
+                    p.extend_from_slice(&0u32.to_le_bytes()); // peak bandwidth: not said
+                    p.extend_from_slice(&latency.to_le_bytes());
+                    p.extend_from_slice(&u32::MAX.to_le_bytes()); // delay variation: any
+                    self.send(op::QOS_SETUP, &p);
+                    self.links[i].poll_asked = true;
+                }
+                None => self.links[i].poll_done = true,
+            }
+        }
+    }
+
+    /// The adapter's answer to a request to poll a link often: kept, or the next figure.
+    fn poll_answered(&mut self, handle: Option<u16>, status: u8, latency_us: u32) {
+        let Some(l) = self
+            .links
+            .iter_mut()
+            .find(|l| l.poll_asked && handle.is_none_or(|h| h == l.handle))
+        else {
+            return;
+        };
+        l.poll_asked = false;
+        if status == 0 {
+            l.poll_done = true;
+            self.log(format!(
+                "a link is polled at least every {:.2} ms",
+                f64::from(latency_us) / 1000.0
+            ));
+        } else {
+            l.poll_rung += 1;
+            self.log(format!(
+                "the adapter refused a poll interval (status {status:#04x})"
+            ));
+        }
     }
 
     /// The adapter's listening and looking, as the links and `pairing` ask.
@@ -709,6 +771,9 @@ impl Host {
                         role_at_ns: 0,
                         role_asked: false,
                         policy_set: false,
+                        poll_rung: 0,
+                        poll_asked: false,
+                        poll_done: false,
                         encrypted: false,
                         auth_asked: false,
                         auth_at_ns: 0,
@@ -756,6 +821,11 @@ impl Host {
                 }
                 self.settle();
             }
+            ev::QOS_SETUP_COMPLETE if p.len() >= 21 => {
+                let handle = u16::from_le_bytes([p[1], p[2]]);
+                let latency = u32::from_le_bytes([p[13], p[14], p[15], p[16]]);
+                self.poll_answered(Some(handle), p[0], latency);
+            }
             ev::ROLE_CHANGE if p.len() >= 8 => {
                 let address: Address = p[1..7].try_into().unwrap_or([0; 6]);
                 let now = self.now_ns;
@@ -782,6 +852,8 @@ impl Host {
                     if !l.central {
                         l.role_at_ns = now + RETRY_NS;
                         l.policy_set = false;
+                        l.poll_asked = false;
+                        l.poll_done = false;
                     }
                 }
             }
@@ -988,6 +1060,7 @@ impl Host {
             "command {opcode:#06x} refused (status {status:#04x})"
         ));
         match opcode {
+            op::QOS_SETUP => self.poll_answered(None, status, 0),
             op::SWITCH_ROLE => {
                 for l in self.links.iter_mut().filter(|l| l.role_asked) {
                     l.role_asked = false;

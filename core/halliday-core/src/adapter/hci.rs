@@ -18,6 +18,7 @@ pub mod op {
     pub const REMOTE_NAME_REQUEST: u16 = 0x0419;
     pub const IO_CAPABILITY_REQUEST_REPLY: u16 = 0x042B;
     pub const USER_CONFIRMATION_REQUEST_REPLY: u16 = 0x042C;
+    pub const QOS_SETUP: u16 = 0x0807;
     pub const SWITCH_ROLE: u16 = 0x080B;
     pub const WRITE_LINK_POLICY_SETTINGS: u16 = 0x080D;
     pub const WRITE_DEFAULT_LINK_POLICY_SETTINGS: u16 = 0x080F;
@@ -45,6 +46,7 @@ pub mod ev {
     pub const AUTHENTICATION_COMPLETE: u8 = 0x06;
     pub const REMOTE_NAME_REQUEST_COMPLETE: u8 = 0x07;
     pub const ENCRYPTION_CHANGE: u8 = 0x08;
+    pub const QOS_SETUP_COMPLETE: u8 = 0x0D;
     pub const COMMAND_COMPLETE: u8 = 0x0E;
     pub const COMMAND_STATUS: u8 = 0x0F;
     pub const ROLE_CHANGE: u8 = 0x12;

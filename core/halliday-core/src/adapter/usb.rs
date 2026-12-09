@@ -172,8 +172,12 @@ impl Adapter {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| Keys::from_text(&t))
             .unwrap_or_default();
+        let mut host = Host::new(keys, firmware, config);
+        // `HALLIDAY_ADAPTER_QOS=0`: the links left at the adapter's own poll interval, to
+        // compare the holes in the reports with and without.
+        host.quick_poll = std::env::var("HALLIDAY_ADAPTER_QOS").map_or(true, |v| v != "0");
         let shared = Arc::new(Shared {
-            host: Mutex::new(Host::new(keys, firmware, config)),
+            host: Mutex::new(host),
             device: handle,
             events_in,
             data_in,

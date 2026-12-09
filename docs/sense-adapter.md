@@ -107,16 +107,29 @@ pure, tested by `tools/test-sense-link.sh`).
 
 ## Open
 
-- Holes of 24 ms, about three a second in stretches, on either link. A hole is real (the
-  controller makes a report only when it can send one). Cause unknown.
-- The two hands' best LED offsets differ by about a millisecond; finding each one's
-  automatically is not built yet.
-- Whether a controller paired with the adapter keeps its pairing with the Mac is not verified.
+- Holes of 24 ms in one hand's reports, about three a second in stretches, on either link
+  (1.2 to 1.7 a second in two captures of play, 3 to 4 % of the time). A hole is real (the
+  controller makes a report only when it can send one). What the captures show (2026-12-08):
+  the holes of a hand come 345 ms apart, give or take 15; inside a hole the other hand sends
+  16 to 18 reports, twice its usual rate; a hole follows no report sent to the controller.
+  So the adapter stops polling one link and gives the other every slot, for the length of
+  a link's default poll interval (40 slots, 25 ms): what an adapter does with a link whose
+  controller had nothing ready at a poll, which a controller filling its reports on a clock
+  of its own would give on a steady beat. Halliday now asks the adapter to poll each link
+  at least every 2.5 ms (HCI QoS Setup once a controller is announced, `POLL_LATENCIES_US`
+  in `host.rs`; refused, the next figure up to 10 ms, then the adapter's default; the log's
+  "a link is polled at least every … ms" is the adapter's answer). **Not tried on the
+  hardware yet**: whether Realtek's firmware turns the figure into the poll interval, and
+  whether the holes go, is to be seen with `halliday-probe adapter`, which prints each
+  hand's holes a second, with and without `HALLIDAY_ADAPTER_QOS=0`.
+- A controller paired with the adapter no longer connects to the Mac by itself (tried
+  2026-12-08): it is paired with the Mac again in the Mac's Bluetooth settings.
 
 ## Flags
 
 `--no-sense-adapter` (leave an adapter alone for a run), `--adapter-keys FILE`,
-`--adapter-firmware DIR`, `--led-offset MS` (one offset for both links). `halliday-probe
+`--adapter-firmware DIR`, `--led-offset MS` (one offset for both links). `HALLIDAY_ADAPTER_QOS=0`
+in the environment leaves the links at the adapter's own poll interval. `halliday-probe
 adapter [-s SECONDS] [--pair] [--firmware DIR] [--keys FILE] [--forget]` runs the host without
 the app and prints each controller's reports and holes a second; `HALLIDAY_ADAPTER_TRACE=1`
 adds the commands sent and each event's first three bytes.
