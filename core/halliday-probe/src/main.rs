@@ -1144,6 +1144,53 @@ fn adapter(args: &[String]) -> Result<(), Error> {
             .and_then(|d| std::fs::read(d.join(name)).ok())
     };
 
+    // `--watch`: what the app does about an adapter plugged in or pulled out while it runs:
+    // a look a second, the adapter taken when one Halliday drives appears and let go when
+    // it stops answering.
+    if args.iter().any(|a| a == "--watch") {
+        use halliday_core::adapter::usb::{Seen as Plugged, look};
+        let mut held: Option<Adapter> = None;
+        let start = std::time::Instant::now();
+        let mut before = None;
+        while start.elapsed().as_secs_f64() < seconds {
+            let plugged = look();
+            if held.as_ref().is_some_and(|a| !a.alive()) {
+                held = None;
+                println!("{:5.1} s  let go", start.elapsed().as_secs_f64());
+            }
+            if held.is_none() && matches!(plugged, Plugged::Known(..)) {
+                let t = start.elapsed().as_secs_f64();
+                match Adapter::open(
+                    Some(keys.clone()),
+                    read("rtl8761bu_fw.bin"),
+                    read("rtl8761bu_config.bin"),
+                    Box::new(move |note, _| match note {
+                        Note::Ready { .. } => println!("        ready"),
+                        Note::Failed(why) => println!("        failed: {why}"),
+                        _ => {}
+                    }),
+                ) {
+                    Ok(a) => {
+                        held = Some(a);
+                        println!("{t:5.1} s  taken");
+                    }
+                    Err(e) => println!("{t:5.1} s  could not be taken: {e}"),
+                }
+            }
+            let state = (plugged, held.is_some());
+            if before != Some(state) {
+                println!(
+                    "{:5.1} s  plugged in: {plugged:?}, driven: {}",
+                    start.elapsed().as_secs_f64(),
+                    held.is_some()
+                );
+                before = Some(state);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        return Ok(());
+    }
+
     #[derive(Default)]
     struct Seen {
         count: [u32; 2],

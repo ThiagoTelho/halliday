@@ -129,6 +129,7 @@ final class SenseControllers: @unchecked Sendable {
     private var adapterReports = [0, 0]   // the adapter's thread; read loosely for the log
     private var adapterFailures = 0       // adapterQueue only
     private var adapterWasPresent = false // adapterQueue only
+    private var adapterSeenLast = -1      // adapterQueue only
     private var adapterTimer: DispatchSourceTimer?
     private var adapterSummaryValue = SenseAdapterSummary()   // lock
     private var adapterPairingUntil: Date?                    // adapterQueue only
@@ -619,6 +620,12 @@ final class SenseControllers: @unchecked Sendable {
         lock.lock(); let running = acceptingOutput; lock.unlock()
         let looked = SenseAdapter.look()
         let present = looked.seen == 1
+        // Said at every change, so a log tells an adapter macOS never showed from one Halliday
+        // saw and did not take.
+        if looked.seen != adapterSeenLast {
+            adapterSeenLast = looked.seen
+            log("[sense] adapter: USB shows " + ["no Bluetooth adapter", "an adapter Halliday drives", "a Bluetooth adapter Halliday can't drive"][min(2, max(0, looked.seen))])
+        }
         if !present || !adapterWasPresent { adapterFailures = present ? adapterFailures : 0 }
         adapterWasPresent = present
         switch SenseAdapterWatch.next(allowed: running && Self.adapterAllowed, present: present, open: adapter != nil,
@@ -665,6 +672,17 @@ final class SenseControllers: @unchecked Sendable {
     func adapterReportsPerSecond(_ hand: Hand) -> Int {
         lock.lock(); defer { lock.unlock() }
         return devices[hand]?.adapter != nil ? adapterRates[hand.rawValue] : 0
+    }
+
+    /// Looks for the adapter now (the companion's "Look again"), and tries again one that
+    /// failed to start: the look every two seconds gives up on it after three failures.
+    func lookForAdapterNow() {
+        adapterQueue.async { [weak self] in
+            guard let self else { return }
+            self.adapterFailures = 0
+            log("[sense] adapter: looked for, asked from the companion")
+            self.lookAtAdapter()
+        }
     }
 
     /// Forgets a hand's controller on the adapter: its pairing is removed and its link ended.

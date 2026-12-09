@@ -178,7 +178,8 @@ enum SenseAdapterGuide {
 
     static let whatItIs = "Optional. Halliday works without it: the controllers then use the Mac's own Bluetooth, which hears each of them \(macReports) times a second. A USB Bluetooth adapter that Halliday drives itself hears them about \(adapterReports) times a second, so hands follow much closer in fast games."
     static let whatToBuy = "Recommended: the \(recommended). Any adapter built on the \(chipset) chip (sold as \(chipsetOnTheBox)) should work; other chips are not supported yet."
-    static let backToTheMac = "To use a controller with the Mac's own Bluetooth again: forget it here, then pair it in System Settings → Bluetooth. Until then it connects to the adapter whenever the adapter is plugged in and Halliday is open."
+    static let backToTheMac = "A controller paired with the adapter no longer connects to the Mac by itself. To use it with the Mac's own Bluetooth again: forget it here, remove it from the list in System Settings → Bluetooth if it is still there, then pair it there again."
+    static let looksByItself = "Halliday also looks by itself every two seconds, plugged in or pulled out at any time."
 
     /// The steps to pair a controller with the adapter, in order.
     static let pairingSteps = [

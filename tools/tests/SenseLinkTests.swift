@@ -76,6 +76,9 @@ import Foundation
         check(G.pairingSteps.count == 5 && G.pairingSteps[2].contains("Create and PS") && G.pairingSteps[2].contains("Options and PS"),
               "the pairing steps name both controllers' buttons")
 
+        check(G.backToTheMac.contains("no longer connects to the Mac by itself") && G.backToTheMac.contains("remove it from the list"),
+              "going back to the Mac: what was found on the hardware (2026-12-08), and the stale entry")
+
         // A controller's own lines.
         var c = SenseControllerStatus(name: "Left")
         check(c.value == "Off" && c.linkLine == nil && c.pairingHold == "Create and PS", "a controller that is off")

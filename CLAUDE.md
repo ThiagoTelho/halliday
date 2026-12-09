@@ -338,7 +338,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   no adapter nothing of it runs: the Mac's Bluetooth path must stay as it is. Firmware:
   `tools/fetch-adapter-firmware.sh` (pinned, never committed), in the bundle with its licence.
   Keys in Application Support/Halliday/Controllers/adapter-pairings.txt; never log an address
-  or a key. `halliday-probe adapter [--pair]` runs the host alone (`HALLIDAY_ADAPTER_TRACE=1`).
+  or a key. `halliday-probe adapter [--pair] [--watch]` runs the host alone (`--watch`: follows it plugged in and pulled out, as the app does) (`HALLIDAY_ADAPTER_TRACE=1`).
   The companion's Controllers section (2026-12-08, `ControllersPane`; `--companion-controllers-snapshot
   OUT.png [absent|unsupported|ready|pairing|failed]`, in `make smoke`) shows each controller's link,
   whether Halliday recognizes the adapter plugged in (`halliday_adapter_look`: none, known, or a

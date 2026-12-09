@@ -51,6 +51,9 @@ The Controllers section (`ControllersPane`; `halliday --companion-controllers-sn
 - **Bluetooth adapter · optional**: that Halliday works without it and what it adds; its
   status, what is plugged in, whether Halliday recognizes it, what to do when it doesn't or
   when the adapter fails; the recommended adapter and the chip to look for.
+  A "Look again" button while it isn't ready (the look runs by itself every two seconds; the
+  button also tries again an adapter given up on after three failed starts). The log says
+  `adapter: USB shows …` at every change of what is plugged in.
 - **Pair a controller with the adapter**: the steps, the button (a search of 60 s), each
   hand's pairing with Forget, and how to go back to the Mac's own Bluetooth.
 - **Without the adapter**: pairing with the Mac itself, and a button to its Bluetooth settings.

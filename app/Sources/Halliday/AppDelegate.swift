@@ -4350,6 +4350,7 @@ if !open, passthroughForVideo {
             m.onDesktopMode = { [weak self] on in self?.setDesktopMode(on) }
             m.onLookForHeadset = { [weak self] in self?.lookForHeadset(asked: true) ?? "" }
             m.onAdapterPairing = { [weak self] on in self?.sense.setAdapterPairing(on) }
+            m.onAdapterLook = { [weak self] in self?.sense.lookForAdapterNow() }
             m.onAdapterForget = { [weak self] hand in
                 if let hand = SenseControllers.Hand(rawValue: hand) { self?.sense.forgetOnAdapter(hand) }
             }

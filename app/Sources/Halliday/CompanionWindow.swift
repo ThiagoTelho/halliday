@@ -139,6 +139,8 @@ final class CompanionModel: ObservableObject {
     /// The controllers' Bluetooth adapter: look for controllers in pairing mode (or stop), forget a hand's (0 left, 1 right).
     var onAdapterPairing: ((Bool) -> Void)?
     var onAdapterForget: ((Int) -> Void)?
+    /// Look for the adapter now, and try again one that failed.
+    var onAdapterLook: (() -> Void)?
     var onPassthrough: (() -> Void)?
     var onInstall: ((URL) -> Void)?
     var onRemove: ((QuestApp) -> Void)?
@@ -1000,6 +1002,12 @@ private struct ControllersPane: View {
                     value: adapter.recognized.map { $0 ? "Yes" : "No" } ?? "Nothing to recognize", good: adapter.recognized)
             if let advice = adapter.advice {
                 Text(advice).font(.callout).foregroundStyle(adapter.good == false ? Color.orange : Color.secondary)
+            }
+            if adapter.state != .ready {
+                HStack(spacing: 10) {
+                    Button { model.onAdapterLook?() } label: { Label("Look again", systemImage: "arrow.clockwise") }
+                    Text(SenseAdapterGuide.looksByItself).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Divider()
             Label(SenseAdapterGuide.whatToBuy, systemImage: "cart").font(.callout).foregroundStyle(.secondary)
