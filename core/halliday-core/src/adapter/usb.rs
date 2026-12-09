@@ -159,9 +159,11 @@ impl Adapter {
         let handle = device
             .open()
             .map_err(|e| format!("opening the adapter: {e}"))?;
-        if handle.active_configuration().ok() != Some(descriptor.number()) {
+        if let Some(number) =
+            configuration_to_choose(handle.active_configuration().ok(), descriptor.number())
+        {
             handle
-                .set_active_configuration(descriptor.number())
+                .set_active_configuration(number)
                 .map_err(|e| format!("configuring the adapter: {e}"))?;
         }
         handle
@@ -465,9 +467,30 @@ impl Shared {
     }
 }
 
+/// The USB configuration to choose before taking the adapter's interface, if any. `active`:
+/// what the adapter says is chosen now (none when it can't say: freshly plugged in, with no
+/// driver of macOS's, nothing is chosen and the question fails); `first`: the number of its
+/// first configuration. Choosing again the one already chosen would reset the adapter.
+fn configuration_to_choose(active: Option<u8>, first: u8) -> Option<u8> {
+    (active != Some(first)).then_some(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A freshly plugged adapter could not be taken until it had been unplugged and plugged
+    // in again with Halliday running, or another program had configured it (2026-12-08).
+    #[test]
+    fn a_freshly_plugged_adapter_gets_its_first_configuration_and_a_configured_one_is_left() {
+        // Nothing chosen: the question itself fails, or the adapter says 0.
+        assert_eq!(configuration_to_choose(None, 1), Some(1));
+        assert_eq!(configuration_to_choose(Some(0), 1), Some(1));
+        // Already on its first: left alone.
+        assert_eq!(configuration_to_choose(Some(1), 1), None);
+        // On another one: put on the first, whose endpoints the host reads.
+        assert_eq!(configuration_to_choose(Some(2), 1), Some(1));
+    }
 
     #[test]
     fn an_adapter_is_told_from_any_other_bluetooth_adapter_and_from_no_adapter() {
