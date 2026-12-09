@@ -344,7 +344,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   whether Halliday recognizes the adapter plugged in (`halliday_adapter_look`: none, known, or a
   Bluetooth adapter it can't drive, by USB class), what to buy (`SenseAdapterGuide`: the TP-Link
   UB500, Realtek's RTL8761B only; optional, said first) and pairs and forgets controllers (`SenseAdapterSummary`,
-  `setAdapterPairing`, 60 s; not yet tried on the hardware). After changing the core, check the fix is in
+  `setAdapterPairing`, 60 s; both controllers paired through it on the hardware 2026-12-08, and the adapter pulled out and plugged in again with Halliday open: let go, taken again, both controllers back by themselves; macOS took some seconds to show the replugged adapter, which the log's `USB shows` line tells). After changing the core, check the fix is in
   the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
   left the app linked against the old library.
 - `sense.rs`: the PS VR2 Sense controllers (ported from Monado's `pssense`): input reports over
@@ -620,7 +620,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   twice, Option+Esc) gives the mouse and the keyboard back to Halliday whatever controllers
   are connected (`ControllerPointerPolicy.reclaim`, asked by `mouseOwnershipChanged`): with
   Sense controllers connected it gave both up, the cursor on the Mac's desktop and no key
-  reaching Halliday (found worn that day; the fix not yet worn). `Pacer` measures when frames are
+  reaching Halliday (found worn that day; the fix worn 2026-12-08: both came back). `Pacer` measures when frames are
   really shown (`addPresentedHandler`; the log's `600 frames shown` line) and the pose is predicted
   that far, plus `--lookahead MS` (0 by default since 2026-11-15: the 6 ms found by eye at the first
   session predicted past the frame's moment once the late latch was in; `[` and `]` change it
@@ -1212,7 +1212,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   window the controller posts the mouse's events itself (`MouseOwner.controllerRelease`,
   `controllerMoved`, `controllerScroll`: the tap only sees a real mouse). Unseen, the saber is
   drawn from a guessed place (below), `fromHand`, which also draws its hilt in the scene shader.
-  A hand the cameras don't see (2026-12-08, `LostHand.swift`, `tools/test-lost-hand.sh`): past the fused place's 0.6 s it is no longer put at a fixed spot in front of the body (a hand behind the back was drawn in front of the chest) but carried from where the cameras last saw it, about a point 30 cm behind the controller (the elbow) by how far the controller has turned since, and along with the head; blended in from 0.25 s after the newest fix, kept within 0.95 m of the eyes, forgotten at a recenter, and a hand found again glides to its place. For a game's hands and the beam's start (`AppDelegate.handPlaceOrGuess`); the fixed spot only until the cameras have seen the hand once. On captures of play, fixes hidden for 0.6 to 4 s from hands in view: 18 to 20 cm off (median; 40 at the 90th percentile) against 30 to 38 held still and 46 for the fixed spot; at the first fix after real losses 8 to 22 against 23 to 32. Not yet worn; no capture holds a hand behind the back for long.
+  A hand the cameras don't see (2026-12-08, `LostHand.swift`, `tools/test-lost-hand.sh`): past the fused place's 0.6 s it is no longer put at a fixed spot in front of the body (a hand behind the back was drawn in front of the chest) but carried from where the cameras last saw it, about a point 30 cm behind the controller (the elbow) by how far the controller has turned since, and along with the head; blended in from 0.25 s after the newest fix, kept within 0.95 m of the eyes, forgotten at a recenter, and a hand found again glides to its place. For a game's hands and the beam's start (`AppDelegate.handPlaceOrGuess`); the fixed spot only until the cameras have seen the hand once. On captures of play, fixes hidden for 0.6 to 4 s from hands in view: 18 to 20 cm off (median; 40 at the 90th percentile) against 30 to 38 held still and 46 for the fixed spot; at the first fix after real losses 8 to 22 against 23 to 32. Worn 2026-12-08: the hidden hand looked believable; coming back into view it lagged a moment and made a small jump at the edge of the cameras' view, then moved smoothly (unmeasured: that session's capture was not written).
   Trigger and grip go through `clickedInView` / `releasedInView`, the stick through `scrolled`.
   `--no-sense` leaves the controllers alone.
 - On the headset, tracked heights are lifted (`TrackedSource.lift`) so the eyes are 1.25 m (seated)

@@ -2,9 +2,11 @@
 
 Status, 2026-12-08: the core's Bluetooth host and the app's use of it are in and were worn for
 two sessions. The companion's Controllers section (below) shows the adapter and pairs
-controllers with it: built, its wording and states tested and drawn offscreen, not yet used to
-pair a controller on the real hardware (the two
-paired so far were paired with `halliday-probe adapter --pair`).
+controllers with it; both controllers were paired through it on the real hardware the same day.
+The adapter was pulled out and plugged in again with Halliday open: it was let go and taken
+again, and both controllers came back by themselves (macOS took some seconds to show the
+replugged adapter on USB; the log's `adapter: USB shows …` line tells that from a look that
+missed it). A controller paired with the adapter no longer connects to the Mac by itself.
 
 ## Why
 
