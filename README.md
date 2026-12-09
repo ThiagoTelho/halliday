@@ -253,9 +253,12 @@ from the headset's own inside-out tracking and its 2000 Hz gyroscope, and predic
 moment each row of the panel lights up, as GAV PSVR2 Player does. It corrects for the lenses'
 distortion and colour fringes with Monado's formulas, and turns the picture once more for the
 newest head pose just before it goes out (late latching). The Sense controllers connect over
-Bluetooth. The headset's cameras see their LEDs, pulsed in step with each exposure, and Halliday
-fuses what they see with each controller's accelerometer, so the hands keep their place between
-camera frames.
+Bluetooth: the Mac's own, or an optional adapter Halliday drives itself for six times as many
+reports a second ([below](#a-bluetooth-adapter-for-the-controllers-optional)). The headset's
+cameras see their LEDs, pulsed in step with each exposure: all four cameras, or the lower two
+while passthrough needs their picture. Halliday fuses what they see with each controller's
+accelerometer, so the hands keep their place between camera frames, and a hand the cameras
+lose for a moment is carried where it most likely went until they see it again.
 
 This is what the headset's panel receives:
 
@@ -266,14 +269,18 @@ This is what the headset's panel receives:
 ## Status
 
 **Early development.** Halliday runs on a real PS VR2, tracked, at 120 Hz, with the lens
-correction right. The Sense controllers point, click and are seen by the headset's cameras.
+correction right. The Sense controllers point, click and are tracked by the headset's four
+cameras, well enough for fast games: reaching overhead, wide or behind the shoulders a hand is
+found in more than 9 camera frames in 10, and with the optional Bluetooth adapter the hand a
+game draws is typically 6 to 7 mm from the real one.
 The browser and WebXR, the video player, the places, the built-in apps, Windows VR games and
 Quest apps work today; Mac windows work too, with bugs and a cost in frames that make them the
 least finished part. It is young: expect rough edges. A signed and notarized build is on the
 [Releases](https://github.com/ThiagoTelho/halliday/releases) page, and it builds from source in
 a few minutes.
 
-Still open: controller tracking at the edges of the view and in fast movement, vibration in
+Still open: a hand hidden from every camera is a guess until it is seen again, the cameras'
+numbers were measured on one headset (hands may sit slightly off on another), vibration in
 OpenVR games, Mac windows (their bugs, and the frames they cost the headset), Quest
 apps that need what only a Quest has, curved panels, and comfort tuning of sizes and distances.
 
@@ -281,7 +288,8 @@ apps that need what only a Quest has, curved panels, and comfort tuning of sizes
 |---|---|
 | Headset: display, head tracking, lens correction | ✅ on the headset |
 | Sense controllers: buttons, pointing | ✅ on the headset |
-| Sense controllers: position from the cameras | 🟡 live, being refined |
+| Sense controllers: position from the cameras | ✅ on the headset: four cameras, fast play; closest with the optional Bluetooth adapter |
+| Sense controllers: on a Bluetooth adapter of their own | ✅ optional; Realtek RTL8761B adapters (the TP-Link UB500) |
 | Passthrough | ✅ the bottom cameras' wide fisheyes |
 | Browser, WebXR, video, built-in apps | ✅ |
 | Mac windows | 🟡 experimental: buggy, and they cost the headset frames |
