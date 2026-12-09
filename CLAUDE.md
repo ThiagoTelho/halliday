@@ -185,7 +185,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
 - Controllers in play (ROADMAP W11 "E.2 in detail", "In play"; the first priority since
   2026-12-07): the benchmark is a capture of real play replayed by `halliday-probe hands-pair
   FILE [--lost] [--gravity] [--feed PART] [--list] [--sightings FILE] [--alignment X,Y,Z]`
-  through `PairedHandTracker`: how often each hand is found, each loss's length, jumps. Run it
+  through `PairedHandTracker`: how often each hand is found, each loss's length, jumps. Each exposure is fitted by its own
+  picture's size (`picture_geometry`, since 2026-12-08: a capture in which passthrough went on
+  and off was replayed in one geometry, both hands "lost" for as long as the other mode lasted). Run it
   on every capture in `recordings/cameras/play-*.txt` before and after any change to the solver,
   and keep a change only when several captures gain: the found rate moves by a few points on
   tiny changes. `--lost` says for every exposure without a fix why (`Why` in `hand_pair.rs`)

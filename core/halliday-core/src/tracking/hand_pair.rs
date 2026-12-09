@@ -834,9 +834,32 @@ impl PairedHandTracker {
     }
 }
 
+/// Which geometry a bottom picture of this width is fitted with: (the bottom pair's whole
+/// fisheyes, all four cameras' fisheyes at half size). Mode 0x10's pictures are about 1000
+/// across, mode 4's 512; any other width (a capture that does not say, the rectified crops)
+/// keeps `otherwise`. The app decides the same way (`CameraModePolicy.geometry`): the mode
+/// changes while a session runs, and each exposure says which picture it is.
+pub fn picture_geometry(width: u32, otherwise: (bool, bool)) -> (bool, bool) {
+    match width {
+        701.. => (true, false),
+        400..=520 => (false, true),
+        _ => otherwise,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_width_says_which_geometry_it_is_fitted_with() {
+        assert_eq!(picture_geometry(1000, (false, true)), (true, false));
+        assert_eq!(picture_geometry(1024, (false, false)), (true, false));
+        assert_eq!(picture_geometry(512, (true, false)), (false, true));
+        // The rectified crops and a capture that names no size keep what was set.
+        assert_eq!(picture_geometry(640, (false, false)), (false, false));
+        assert_eq!(picture_geometry(0, (true, false)), (true, false));
+    }
 
     fn frame(time: u64) -> Frame {
         Frame {

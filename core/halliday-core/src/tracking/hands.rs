@@ -34,7 +34,7 @@ use crate::sense::Hand;
 
 #[path = "hand_pair.rs"]
 mod pair;
-pub use pair::{PairDiagnostics, PairedHandTracker, Unheld, Why};
+pub use pair::{PairDiagnostics, PairedHandTracker, Unheld, Why, picture_geometry};
 
 /// A bright spot of one picture: its middle in pixels and its size.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -803,7 +803,34 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
     let mut asked = 0u64;
     // How long the tracker took on an exposure: with a hand lost, and with both found.
     let mut solve_ms: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    // Each exposure's picture width: a session changes camera mode as passthrough goes on and
+    // off, and the geometry follows the picture, as in the app (`CameraModePolicy.geometry`).
+    // (Replayed with the first exposure's geometry throughout, both hands were "lost" for
+    // as long as the other mode lasted.)
+    let widths: std::collections::HashMap<u64, u32> = text
+        .lines()
+        .filter(|l| l.starts_with("frame ") && l.contains(" view 0 "))
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let size = t.iter().position(|x| *x == "size")?;
+            Some((t.get(1)?.parse().ok()?, t.get(size + 1)?.parse().ok()?))
+        })
+        .collect();
+    let mut modes_seen = std::collections::BTreeSet::new();
+    let mut applied = (fisheyes, four);
     for frame in &frames {
+        if let Some(&width) = widths.get(&frame.counter) {
+            let geometry =
+                halliday_core::tracking::hands::picture_geometry(width, (fisheyes, four));
+            // Only at a change: setting one starts the tracking over.
+            if applied != geometry {
+                tracker.set_four_fisheyes(false);
+                tracker.set_bottom_fisheyes(geometry.0);
+                tracker.set_four_fisheyes(geometry.1);
+                applied = geometry;
+            }
+            modes_seen.insert(geometry);
+        }
         let before = why.map(|_| tracker.clone());
         let started = Instant::now();
         let fixes = tracker.update_frame(frame);
@@ -1009,8 +1036,13 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
         }
     }
     println!(
-        "{exposures} exposures{}, fisheyes {fisheyes}, four cameras {four}, orientation lag {lag} ms",
-        if all { "" } else { " in play" }
+        "{exposures} exposures{}, fisheyes {fisheyes}, four cameras {four}{}, orientation lag {lag} ms",
+        if all { "" } else { " in play" },
+        if modes_seen.len() > 1 {
+            " at first (the capture changes camera mode: each exposure is fitted by its own picture's size)"
+        } else {
+            ""
+        }
     );
     for h in 0..2 {
         let pct = |n: u64| 100.0 * n as f64 / exposures.max(1) as f64;
