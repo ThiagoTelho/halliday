@@ -101,7 +101,8 @@ pure, tested by `tools/test-sense-link.sh`).
   keep what it got (rusb's own reads throw it away, and every event after is misread).
 - The LEDs' pulses must sit about 1.5 ms earlier than through the Mac's Bluetooth
   (`SenseLink.ledOffsetMs`: 0.8 ms against 2.3): with the Mac's offset the cameras saw almost
-  no light and hands were lost all the time.
+  no light and hands were lost all the time. One offset for both hands is enough as far as play shows: each hand's lights are
+  as steady in size over a session as through the Mac's Bluetooth (ROADMAP W11, 2026-12-08).
 - When Halliday quits it ends the links, and the controllers switch off by themselves.
 
 ## Open
