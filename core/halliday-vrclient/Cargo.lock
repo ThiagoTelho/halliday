@@ -4,15 +4,15 @@ version = 4
 
 [[package]]
 name = "halliday-bridge"
-version = "0.1.4"
+version = "0.2.0"
 
 [[package]]
 name = "halliday-vrclient"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "halliday-bridge",
 ]
 
 [[package]]
 name = "halliday-vrtest"
-version = "0.1.4"
+version = "0.2.0"
