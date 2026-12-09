@@ -43,6 +43,13 @@ pub struct BlobOptions {
     pub min_area: u32,
     /// Larger than this is a lamp or a window, not an LED.
     pub max_area: u32,
+    /// How far around a spot its dimmer fringe is taken into its middle, pixels; 0: only
+    /// the pixels at or above the threshold. An LED a pixel or two across is saturated
+    /// there, and those pixels alone put its middle on whole and half pixels; the fringe
+    /// says which way it leans.
+    pub halo: u8,
+    /// A fringe pixel weighs by how far it is above this (the dark of the picture).
+    pub halo_floor: u8,
 }
 
 impl Default for BlobOptions {
@@ -51,6 +58,8 @@ impl Default for BlobOptions {
             threshold: 200,
             min_area: 3,
             max_area: 600,
+            halo: 0,
+            halo_floor: 8,
         }
     }
 }
@@ -71,6 +80,7 @@ pub fn find(
     let (w, h) = (x1 - x0, y1 - y0);
     let mut seen = vec![false; w * h];
     let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut members: Vec<(usize, usize)> = Vec::new();
     let mut blobs = Vec::new();
     for sy in y0..y1 {
         for sx in x0..x1 {
@@ -82,8 +92,12 @@ pub fn find(
             let (mut area, mut peak) = (0u32, 0u8);
             let (mut sum, mut sum_x, mut sum_y) = (0f64, 0f64, 0f64);
             let (mut min_x, mut min_y, mut max_x, mut max_y) = (sx, sy, sx, sy);
+            members.clear();
             while let Some((x, y)) = stack.pop() {
                 let p = pixels[y * width + x];
+                if options.halo > 0 && members.len() <= options.max_area as usize {
+                    members.push((x, y));
+                }
                 area += 1;
                 peak = peak.max(p);
                 let weight = f64::from(p);
@@ -105,6 +119,37 @@ pub fn find(
                 }
             }
             if area >= options.min_area && area <= options.max_area {
+                if options.halo > 0 {
+                    // The middle again, with the fringe: every pixel within `halo` of the
+                    // spot and below the threshold (at or above it, it is the spot's own
+                    // or another spot's), by how far it is above the dark.
+                    let (reach, floor) = (usize::from(options.halo), options.halo_floor);
+                    let weigh = |p: u8| f64::from(p.saturating_sub(floor));
+                    (sum, sum_x, sum_y) = (0.0, 0.0, 0.0);
+                    for &(x, y) in &members {
+                        let weight = weigh(pixels[y * width + x]);
+                        sum += weight;
+                        sum_x += weight * x as f64;
+                        sum_y += weight * y as f64;
+                    }
+                    for y in min_y.saturating_sub(reach).max(y0)..=(max_y + reach).min(y1 - 1) {
+                        for x in min_x.saturating_sub(reach).max(x0)..=(max_x + reach).min(x1 - 1) {
+                            let p = pixels[y * width + x];
+                            if p >= options.threshold
+                                || p <= floor
+                                || !members.iter().any(|&(mx, my)| {
+                                    mx.abs_diff(x) <= reach && my.abs_diff(y) <= reach
+                                })
+                            {
+                                continue;
+                            }
+                            let weight = weigh(p);
+                            sum += weight;
+                            sum_x += weight * x as f64;
+                            sum_y += weight * y as f64;
+                        }
+                    }
+                }
                 blobs.push(Blob {
                     // Relative to the rectangle: each camera's picture has its own corner.
                     x: (sum_x / sum) as f32 - x0 as f32,
@@ -126,6 +171,62 @@ pub fn find(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saturated_spots_fringe_says_which_way_its_middle_leans() {
+        // One saturated pixel at (5, 5), its fringe brighter to the right and below: the
+        // LED's light is centred right and below of that pixel's middle.
+        let (w, h) = (12, 12);
+        let mut picture = vec![1u8; w * h];
+        picture[5 * w + 5] = 255;
+        picture[5 * w + 6] = 120;
+        picture[5 * w + 4] = 30;
+        picture[6 * w + 5] = 90;
+        picture[4 * w + 5] = 40;
+        let plain = BlobOptions {
+            min_area: 1,
+            ..Default::default()
+        };
+        let before = find(&picture, w, (0, 0, w, h), plain);
+        assert_eq!((before[0].x, before[0].y), (5.0, 5.0));
+        let fringed = BlobOptions { halo: 1, ..plain };
+        let after = find(&picture, w, (0, 0, w, h), fringed);
+        assert_eq!(after.len(), 1);
+        assert!(after[0].x > 5.1 && after[0].x < 5.5, "x {}", after[0].x);
+        assert!(after[0].y > 5.05 && after[0].y < 5.4, "y {}", after[0].y);
+        // Its size, peak and box are the spot's own, as before.
+        assert_eq!(
+            (after[0].area, after[0].peak, after[0].min_x, after[0].max_x),
+            (
+                before[0].area,
+                before[0].peak,
+                before[0].min_x,
+                before[0].max_x
+            )
+        );
+        // An even fringe leaves the middle where it was, and the dark of the picture
+        // (at or under the floor) weighs nothing.
+        let mut even = vec![8u8; w * h];
+        even[5 * w + 5] = 255;
+        for (x, y) in [(4, 5), (6, 5), (5, 4), (5, 6)] {
+            even[y * w + x] = 100;
+        }
+        let middle = find(&even, w, (0, 0, w, h), fringed);
+        assert!((middle[0].x - 5.0).abs() < 1e-4 && (middle[0].y - 5.0).abs() < 1e-4);
+        // Another spot two pixels away is not this one's fringe, nor is a pixel out of reach.
+        picture[5 * w + 8] = 255;
+        picture[5 * w + 7] = 0;
+        picture[8 * w + 5] = 150;
+        let two = find(&picture, w, (0, 0, w, h), fringed);
+        assert_eq!(two.len(), 2);
+        let first = two.iter().find(|b| b.x < 6.5).unwrap();
+        assert!((first.x - after[0].x).abs() < 1e-4 && (first.y - after[0].y).abs() < 1e-4);
+        // Past the rectangle's edge nothing is read: a spot in the corner.
+        let mut corner = vec![1u8; w * h];
+        corner[0] = 255;
+        corner[1] = 100;
+        assert!(find(&corner, w, (0, 0, w, h), fringed)[0].x > 0.2);
+    }
 
     const W: usize = 64;
     const H: usize = 48;

@@ -98,6 +98,10 @@ fn main() -> ExitCode {
             None => Err("hands needs a file written by Halliday's --camera-dump".into()),
         },
         Some("adapter") => adapter(&args[1..]),
+        Some("spot-middles") => match args.get(1) {
+            Some(folder) => spot_middles(folder),
+            None => Err("spot-middles needs a FOLDER of saved pictures".into()),
+        },
         Some("reset") => reset(),
         Some("imu") => match args.get(1) {
             Some(path) => imu(path),
@@ -1122,6 +1126,141 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
 /// controllers on a USB Bluetooth adapter of Halliday's own. Brings the adapter up, connects
 /// the controllers paired with it (PS pressed) or, with `--pair`, one in pairing mode, and
 /// prints each controller's reports a second and the gaps between them.
+/// How well a spot's middle is found, from mode 4's saved pictures alone
+/// (`HALLIDAY_CAMERA_PICTURES`): the two bottom cameras see the same LED on the same row of
+/// their rectified pair, so the difference between a pair's rows is the two middles' error
+/// (and the lens model's, which is the same for every way of finding a middle).
+fn spot_middles(folder: &str) -> Result<(), Error> {
+    use halliday_core::tracking::blobs::{self, Blob, BlobOptions};
+    use halliday_core::tracking::stereo::{
+        MODE4_SCALE, PSVR2_BOTTOM, PSVR2_BOTTOM_FISHEYE, apply, transpose,
+    };
+    let ways: [(&str, u8, u8); 5] = [
+        ("as before", 0, 0),
+        ("fringe 1, floor 8", 1, 8),
+        ("fringe 1, floor 24", 1, 24),
+        ("fringe 2, floor 8", 2, 8),
+        ("fringe 2, floor 24", 2, 24),
+    ];
+    let row_and_column = |view: usize, s: &Blob| -> [f64; 2] {
+        let camera = &PSVR2_BOTTOM_FISHEYE[view];
+        let ray = camera.ray(f64::from(s.x * MODE4_SCALE), f64::from(s.y * MODE4_SCALE));
+        let p = apply(&transpose(&camera.rotation), ray);
+        [
+            PSVR2_BOTTOM.focal * p[1] / p[2],
+            PSVR2_BOTTOM.focal * p[0] / p[2],
+        ]
+    };
+    // Row differences by way, then by the spots' size: 1 to 3 pixels, 4 to 8, more.
+    let mut off: [[Vec<f64>; 3]; 5] = Default::default();
+    let mut pictures = 0;
+    let mut names: Vec<_> = std::fs::read_dir(folder)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with("-4.pgm"))
+        .collect();
+    names.sort();
+    for name in names {
+        let file = std::fs::read(&name)?;
+        let mut parts = file.splitn(4, |b| *b == b'\n');
+        let (Some(_), Some(size), Some(_), Some(pixels)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let size: Vec<usize> = String::from_utf8_lossy(size)
+            .split_whitespace()
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        let [w, h] = size[..] else { continue };
+        if pixels.len() < w * h {
+            continue;
+        }
+        pictures += 1;
+        // The last columns are padding, not picture.
+        let across = w - 4;
+        let found: Vec<[Vec<Blob>; 2]> = ways
+            .iter()
+            .map(|&(_, halo, halo_floor)| {
+                let options = BlobOptions {
+                    min_area: 1,
+                    halo,
+                    halo_floor,
+                    ..Default::default()
+                };
+                [
+                    blobs::find(pixels, w, (0, 0, across, h / 2), options),
+                    blobs::find(pixels, w, (0, h / 2, across, h), options),
+                ]
+            })
+            .collect();
+        // Pairs by the middles as before: one spot each side, alone on its row.
+        let before: [Vec<[f64; 2]>; 2] =
+            std::array::from_fn(|v| found[0][v].iter().map(|s| row_and_column(v, s)).collect());
+        for (i, l) in before[0].iter().enumerate() {
+            let fits =
+                |r: &[f64; 2]| (l[0] - r[0]).abs() < 3.0 && (15.0..320.0).contains(&(l[1] - r[1]));
+            let mut matches = before[1].iter().enumerate().filter(|(_, r)| fits(r));
+            let (Some((j, _)), None) = (matches.next(), matches.next()) else {
+                continue;
+            };
+            if before[0]
+                .iter()
+                .filter(|o| (o[0] - l[0]).abs() < 6.0)
+                .count()
+                > 1
+            {
+                continue;
+            }
+            let (a, b) = (&found[0][0][i], &found[0][1][j]);
+            if a.area > 60 || b.area > 60 || !(0.33..3.0).contains(&(a.area as f32 / b.area as f32))
+            {
+                continue;
+            }
+            let bin = match a.area.min(b.area) {
+                0..=3 => 0,
+                4..=8 => 1,
+                _ => 2,
+            };
+            for (way, spots) in found.iter().enumerate() {
+                if let (Some(a), Some(b)) = (spots[0].get(i), spots[1].get(j)) {
+                    off[way][bin].push(row_and_column(0, a)[0] - row_and_column(1, b)[0]);
+                }
+            }
+        }
+    }
+    println!(
+        "{pictures} pictures; a pair's rows apart, rectified pixels (spread about the middle: half of pairs within, 9 in 10 within)"
+    );
+    println!(
+        "{:22} {:>24} {:>24} {:>24}",
+        "", "1 to 3 px spots", "4 to 8 px", "9 to 60 px"
+    );
+    for (way, (name, ..)) in ways.iter().enumerate() {
+        print!("{name:22}");
+        for v in &mut off[way] {
+            if v.is_empty() {
+                print!(" {:>24}", "none");
+                continue;
+            }
+            v.sort_by(f64::total_cmp);
+            let middle = v[v.len() / 2];
+            let mut spread: Vec<f64> = v.iter().map(|d| (d - middle).abs()).collect();
+            spread.sort_by(f64::total_cmp);
+            print!(
+                " {:>24}",
+                format!(
+                    "{:.2} / {:.2} ({})",
+                    spread[spread.len() / 2],
+                    spread[spread.len() * 9 / 10],
+                    v.len()
+                )
+            );
+        }
+        println!();
+    }
+    Ok(())
+}
+
 fn adapter(args: &[String]) -> Result<(), Error> {
     use halliday_core::adapter::host::{Hand, Note};
     use halliday_core::adapter::usb::Adapter;

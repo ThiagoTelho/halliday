@@ -325,7 +325,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   and 96 % found in wide motion, the replay of the same capture 92 and 96, poses about 8 ms
   older for it (1.0 cm median from where the hand then was). `HALLIDAY_CAMERA_PICTURES=FOLDER`
   in the app's environment saves one exposure in twenty of mode 4's pictures (they show the
-  room: a folder under `recordings/`), for work on the spots' middles.
+  room: a folder under `recordings/`), for work on the spots' middles. Done 2026-12-08 from saved pictures (`halliday-probe spot-middles FOLDER`): in mode 4 an LED is a few saturated pixels, so its middle sat on whole and half pixels; its dim fringe, one pixel around, is now taken into the middle (`BlobOptions::halo`, mode 4 only). The two bottom cameras then disagree on a spot's row by 0.43 px (half of pairs; in mode 0x10's pixels) where they did by 0.96 for spots of 1 to 3 pixels, 0.43 against 0.82 for 4 to 8, 0.45 against 0.59 for larger; a fringe of two pixels, or a higher floor, was no better. Not yet worn: the `[hands]` line's px and a capture's pose error are the check.
 - The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
   touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
   Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a

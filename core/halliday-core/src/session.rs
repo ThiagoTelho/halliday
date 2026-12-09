@@ -560,6 +560,10 @@ mod usb {
         // pixel or two there.
         if header.kind == 4 || header.kind == 5 {
             options.min_area = 1;
+            // … and saturated, so its middle sat on whole and half pixels: its dim fringe is
+            // taken into the middle (`halliday-probe spot-middles`: the two bottom cameras
+            // then disagree by 0.43 px on a small spot's row where they did by 0.96).
+            options.halo = 1;
         }
         let halves = if bc4 {
             // About 1000 of each picture's 1024 columns are picture; the rest is padding.
