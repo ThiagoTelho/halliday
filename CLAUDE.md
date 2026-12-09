@@ -334,9 +334,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   Bluetooth host of its own, `core/halliday-core/src/adapter/` (`hci.rs`, `realtek.rs` the
   firmware load, `host.rs` the host as a state machine with no I/O, tested against a stand-in
   adapter in `host_tests.rs`, `usb.rs` the threads; `halliday_adapter_*`), about 400 reports a
-  second from each of two controllers (each link asked to be polled at least every 2.5 ms, HCI
-  QoS Setup, `POLL_LATENCIES_US`, against the 24 ms holes in one hand's reports; `HALLIDAY_ADAPTER_QOS=0`
-  for without; not tried on the hardware yet). In the app: `SenseAdapter.swift`, `SenseLink.swift`
+  second from each of two controllers (with 24 ms holes in stretches, cause unknown: the
+  firmware refuses a shorter poll interval, docs/sense-adapter.md "Open"; `halliday-probe adapter`
+  needs `--keys` with the app's pairings file to connect the app's controllers). In the app: `SenseAdapter.swift`, `SenseLink.swift`
   (pure: the LED offset per link, 0.8 ms on the adapter against 2.3; when the adapter is taken
   and let go; `tools/test-sense-link.sh`), and `SenseControllers` looks for it every 2 s. With
   no adapter nothing of it runs: the Mac's Bluetooth path must stay as it is. Firmware:
