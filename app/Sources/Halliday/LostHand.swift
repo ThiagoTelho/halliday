@@ -26,9 +26,11 @@ struct LostHandGuess {
     /// No hand is farther from the eyes than an arm and a shoulder.
     static let reach: Float = 0.95
     /// A hand found again glides from the guess to where it is, over about this long. (0.05
-    /// at first: worn, a hand coming back made a small jump at the edge of view; in that
-    /// session's capture the guess was 40 to 50 cm from where the hand then was, and the
-    /// first frames after it was found moved 8 to 13 cm each.)
+    /// at first: worn, a hand coming back made a small jump at the edge of view. In two
+    /// sessions' captures the guess was 15 to 27 cm (median; 3 to 58) from the first fix
+    /// after a loss, as the benchmark says of it, and the first frames after moved 8 to 13 cm
+    /// each. Carrying the hand on along the speed it left with was tried on those captures and
+    /// was worse, 22 to 38 cm where this gives 16: a hand that leaves fast soon turns back.)
     static let glide: Float = 0.08
 
     struct Anchor: Equatable {
