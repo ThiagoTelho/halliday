@@ -589,8 +589,17 @@ the one after (the first in which a fast song was playable, by the person playin
   less than its noise, with any tolerance: the points of a lost hand are too few or too
   smeared to pair. More reports a second is the remedy that addresses the cause.
 
-Open: the losses left are a hand one camera sees, or with three to five lights (a fit from one
-camera with the orientation known); past 0.6 s unseen a hand is carried about the elbow by the controller's own turning (below); the
+Open: the losses left were taken for a hand one camera sees, or with three to five lights. Tallied on
+three four-camera captures (2026-12-08, `hands-pair --lost`, the spots the other hand did not use): in
+the losses inside play (150 ms to 1 s, about 25 exposures each) the lost hand shows one to three spots
+a camera for most of the loss, fewer than a fit can stand on. Taking a fit from four lights while a
+hand is followed (near where it was a moment ago, 1 px left over, within 3 cm of where it was
+expected) found 0.1 to 0.3 points more on four captures; from three lights a wrong lock took one hand
+from 92 to 83 % found in one of them. Neither kept: what is left is hands really hidden, which the
+guess below is for. Also measured the same day: the place filter's numbers sit on a plateau with the
+adapter's 400 reports a second (`hands-place --tune`, noise and bias figures halved and doubled: the
+same to a millimeter), and a pose is 95 ms past its newest fix because the fix is 45 ms old when it
+arrives and the game asks 50 ms ahead, neither of which the adapter changes. Past 0.6 s unseen a hand is carried about the elbow by the controller's own turning (below); the
 lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
 reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
 2 degrees); the camera numbers are one headset's (another's recording still needs its measured
