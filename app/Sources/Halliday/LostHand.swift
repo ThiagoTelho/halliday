@@ -25,8 +25,11 @@ struct LostHandGuess {
     static let blendToNs: Int64 = 600_000_000
     /// No hand is farther from the eyes than an arm and a shoulder.
     static let reach: Float = 0.95
-    /// A hand found again glides from the guess to where it is, over about this long.
-    static let glide: Float = 0.05
+    /// A hand found again glides from the guess to where it is, over about this long. (0.05
+    /// at first: worn, a hand coming back made a small jump at the edge of view; in that
+    /// session's capture the guess was 40 to 50 cm from where the hand then was, and the
+    /// first frames after it was found moved 8 to 13 cm each.)
+    static let glide: Float = 0.08
 
     struct Anchor: Equatable {
         var fixNs: Int64

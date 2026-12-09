@@ -325,7 +325,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   and 96 % found in wide motion, the replay of the same capture 92 and 96, poses about 8 ms
   older for it (1.0 cm median from where the hand then was). `HALLIDAY_CAMERA_PICTURES=FOLDER`
   in the app's environment saves one exposure in twenty of mode 4's pictures (they show the
-  room: a folder under `recordings/`), for work on the spots' middles. Done 2026-12-08 from saved pictures (`halliday-probe spot-middles FOLDER`): in mode 4 an LED is a few saturated pixels, so its middle sat on whole and half pixels; its dim fringe, one pixel around, is now taken into the middle (`BlobOptions::halo`, mode 4 only). The two bottom cameras then disagree on a spot's row by 0.43 px (half of pairs; in mode 0x10's pixels) where they did by 0.96 for spots of 1 to 3 pixels, 0.43 against 0.82 for 4 to 8, 0.45 against 0.59 for larger; a fringe of two pixels, or a higher floor, was no better. Not yet worn: the `[hands]` line's px and a capture's pose error are the check.
+  room: a folder under `recordings/`), for work on the spots' middles. Done 2026-12-08 from saved pictures (`halliday-probe spot-middles FOLDER`): in mode 4 an LED is a few saturated pixels, so its middle sat on whole and half pixels; its dim fringe, one pixel around, is now taken into the middle (`BlobOptions::halo`, mode 4 only). The two bottom cameras then disagree on a spot's row by 0.43 px (half of pairs; in mode 0x10's pixels) where they did by 0.96 for spots of 1 to 3 pixels, 0.43 against 0.82 for 4 to 8, 0.45 against 0.59 for larger; a fringe of two pixels, or a higher floor, was no better. Worn the same day: the live spots equal the same exposures' saved pictures run through the probe; with the controllers held near (spots of 14 pixels, their middles moved 0.13 px) the solver's fit is the same either way, 0.65 px on the same exposures: what is gained is on the small spots of a hand at arm's length, not yet measured through the solver (it needs a played session with both pictures and a capture).
 - The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
   touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
   Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a
@@ -346,7 +346,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   UB500, Realtek's RTL8761B only; optional, said first) and pairs and forgets controllers (`SenseAdapterSummary`,
   `setAdapterPairing`, 60 s; both controllers paired through it on the hardware 2026-12-08, and the adapter pulled out and plugged in again with Halliday open: let go, taken again, both controllers back by themselves; macOS took some seconds to show the replugged adapter, which the log's `USB shows` line tells). After changing the core, check the fix is in
   the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
-  left the app linked against the old library.
+  left the app linked against the old library, and on 2026-12-08 a session ran a bundle whose binary
+  predated the core's change though `make` had run after it (`make lint test` between them): run `make`
+  last, and where no string tells, see the change's effect in the first seconds of the capture.
 - `sense.rs`: the PS VR2 Sense controllers (ported from Monado's `pssense`): input reports over
   Bluetooth or USB (CRC checked), the IMU calibration, and an orientation per controller (gyro,
   the accelerometer holding "up", a gyro bias learned at rest); exposed as `halliday_sense_*`. The
