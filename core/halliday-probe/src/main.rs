@@ -677,6 +677,13 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
     if !args.iter().any(|a| a == "--newest") {
         at_exposure(&mut frames, (lag * 1e6) as i64);
     }
+    // `--bottom-only`: a four-camera capture replayed without its top cameras' spots, to
+    // tell what they add and what they disturb.
+    if args.iter().any(|a| a == "--bottom-only") {
+        for frame in &mut frames {
+            frame.top = [Vec::new(), Vec::new()];
+        }
+    }
     let fisheyes = text
         .lines()
         .find(|l| l.starts_with("frame "))
@@ -740,6 +747,7 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
     let mut last: [Option<u64>; 2] = [None; 2];
     let mut losses: [Vec<f64>; 2] = Default::default();
     let mut leans: [Vec<f64>; 2] = Default::default();
+    let mut lean_sum = [[0.0f64; 2]; 2];
     let first = frames.first().map_or(0, |f| f.t_ns);
     // `--why N`: at one unfound exposure in N, what a fit with nothing held back finds.
     let why: Option<u64> = match args.iter().position(|a| a == "--why") {
@@ -1009,6 +1017,8 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
                         .hypot(f64::from(fix.tilt[1]))
                         .to_degrees(),
                 );
+                lean_sum[h][0] += f64::from(fix.tilt[0]).to_degrees();
+                lean_sum[h][1] += f64::from(fix.tilt[1]).to_degrees();
                 found[h] += 1;
                 both[h] += u64::from(was_live);
                 if let Some(t) = last[h] {
@@ -1078,12 +1088,15 @@ fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
                 .copied()
                 .unwrap_or(0.0)
         };
+        let n = leans[h].len().max(1) as f64;
         println!(
-            "{:5}: lean {:.1} / {:.1} / {:.1} degrees (median, 9 in 10, 99 in 100)",
+            "{:5}: lean {:.1} / {:.1} / {:.1} degrees (median, 9 in 10, 99 in 100); on average {:+.1} about x and {:+.1} about z",
             ["left", "right"][h],
             at(0.5),
             at(0.9),
-            at(0.99)
+            at(0.99),
+            lean_sum[h][0] / n,
+            lean_sum[h][1] / n
         );
     }
     if gravity {

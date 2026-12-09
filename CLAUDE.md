@@ -184,7 +184,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   too (`AppDelegate.seenLean`), not only the heading.
 - Controllers in play (ROADMAP W11 "E.2 in detail", "In play"; the first priority since
   2026-12-07): the benchmark is a capture of real play replayed by `halliday-probe hands-pair
-  FILE [--lost] [--gravity] [--feed PART] [--list] [--sightings FILE] [--alignment X,Y,Z]`
+  FILE [--lost] [--gravity] [--feed PART] [--list] [--sightings FILE] [--alignment X,Y,Z] [--bottom-only]`
   through `PairedHandTracker`: how often each hand is found, each loss's length, jumps. Each exposure is fitted by its own
   picture's size (`picture_geometry`, since 2026-12-08: a capture in which passthrough went on
   and off was replayed in one geometry, both hands "lost" for as long as the other mode lasted). Run it

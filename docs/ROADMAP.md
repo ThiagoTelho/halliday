@@ -600,9 +600,19 @@ guess below is for. Also measured the same day: the place filter's numbers sit o
 adapter's 400 reports a second (`hands-place --tune`, noise and bias figures halved and doubled: the
 same to a millimeter), and a pose is 95 ms past its newest fix because the fix is 45 ms old when it
 arrives and the game asks 50 ms ahead, neither of which the adapter changes. Past 0.6 s unseen a hand is carried about the elbow by the controller's own turning (below); the
-lean while swinging is not explained (the gyroscope never reaches its limit, shifting the
-reports by -10 to +15 ms changes nothing, and at pauses both orientations agree with gravity to
-2 degrees); the camera numbers are one headset's (another's recording still needs its measured
+lean in play is the gyroscope's drift, taken up by the cameras (2026-12-08; it was thought the left
+hand's, and four-camera mode's): the same with and without the top cameras (`hands-pair
+--bottom-only`), on either link and in either camera mode; near nothing while a session is slow
+(2 to 3 degrees) and in a song a steady build over tens of seconds, up to 20 to 30 degrees at half
+a degree a second at worst, mostly about one axis, in either hand, gone again within seconds of
+the hands resting (the accelerometer holds "up" only at rest: `GRAVITY_WINDOW`, `CALM_RATE`). Within
+ten seconds it moves by under 2 degrees, so each fix's lean is a good guide to the next: what the
+solver's feedback and the app's correction already use. Why the gyroscope drifts one way while
+swinging is not known (it never reaches its limit, shifting the reports by -10 to +15 ms changes
+nothing, 400 reports a second drift as 67 do: a scale that differs between the two directions of a
+swing would do it); nothing was changed for it: the cameras take it up while they see the
+hand, an unseen hand drifts 2 degrees in four seconds, and a hand is found as often while its lean is
+over 20 degrees as under 10 (94.6 against 93.5 % of exposures, ten-second stretches of seven captures); the camera numbers are one headset's (another's recording still needs its measured
 alignment: per-headset calibration from the LEDs is the fix).
 
 **Next, in this order** (deferred on 2026-11-12 by the user, behind W15: the tracking works as it is).
