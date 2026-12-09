@@ -16,7 +16,9 @@ grep -q PUBLIC_KEY_PENDING "$SRC/Contents/Info.plist" && { echo "Info.plist has 
 [ -x "$SRC/Contents/Resources/quest/klepton-runner" ] && [ -x "$SRC/Contents/Resources/quest/unzl" ] \
     || { echo "the Quest runtime isn't in the app: make klepton unzl, then make release"; exit 1; }
 tools/check-bundled-libs.sh "$SRC"
-for f in Halliday.txt THIRD-PARTY.md libusb-COPYING.txt SDL3-LICENSE.txt MoltenVK-LICENSE.txt Zstandard-LICENSE.txt Sparkle-LICENSE.txt; do
+[ -f "$SRC/Contents/Resources/adapter/rtl8761bu_fw.bin" ] && [ -f "$SRC/Contents/Resources/adapter/rtl8761bu_config.bin" ] \
+    || { echo "the Bluetooth adapter's firmware isn't in the app: tools/fetch-adapter-firmware.sh, then make"; exit 1; }
+for f in Halliday.txt THIRD-PARTY.md libusb-COPYING.txt SDL3-LICENSE.txt MoltenVK-LICENSE.txt Zstandard-LICENSE.txt Sparkle-LICENSE.txt Realtek-firmware-LICENCE.txt; do
     [ -f "$SRC/Contents/Resources/Licenses/$f" ] || { echo "the bundle's licences are missing $f (tools/collect-licenses.sh, run by make)"; exit 1; }
 done
 

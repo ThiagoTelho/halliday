@@ -47,6 +47,7 @@ final class SettingsPanel: VRPanel {
         case "page:tracking": showingGameImage = false; showingTracking = true; showingFOV = false
         case "page:fov": showingGameImage = false; showingTracking = false; showingFOV = true
         case "tracking:led": settings.senseLEDFeedback.toggle()
+        case "tracking:motion": settings.senseMotionCompensation.toggle()
         case "game:hud": settings.gamePerformanceHUD.toggle()
         case "game:fsr": settings.gameFSREnabled.toggle()
         case "game:crop": settings.gameCropEnabled.toggle()
@@ -241,8 +242,11 @@ final class SettingsPanel: VRPanel {
     private func drawTracking(_ ctx: CGContext, x: CGFloat, y start: CGFloat, width: CGFloat) {
         let y = section(ctx, "PS VR2 tracking", x: x, y: start)
         let rx = glass.minX + 14, rw = glass.width - 28
-        _ = row(ctx, "LED sync feedback", "lightbulb", (0xFFBF77, 0xBA7430), ids: ["tracking:led"], x: rx, y: y, width: rw) { r in
+        let next = row(ctx, "LED sync feedback", "lightbulb", (0xFFBF77, 0xBA7430), ids: ["tracking:led"], x: rx, y: y, width: rw) { r in
             self.toggle(ctx, "tracking:led", self.settings.senseLEDFeedback, CGRect(x: r.maxX - 74, y: r.midY - 17, width: 60, height: 34))
+        }
+        _ = row(ctx, "Controller motion compensation", "waveform.path", (0x8FD3FF, 0x2F7FC4), ids: ["tracking:motion"], x: rx, y: next, width: rw) { r in
+            self.toggle(ctx, "tracking:motion", self.settings.senseMotionCompensation, CGRect(x: r.maxX - 74, y: r.midY - 17, width: 60, height: 34))
         }
     }
 

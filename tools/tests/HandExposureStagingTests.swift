@@ -35,6 +35,23 @@ import Foundation
         s.reset(); s.insert(frame(4, at: 4_000_000_000), expected: [0, 1], nowNs: 4_000_000_000)
         s.insert(frame(5, at: 4_016_666_667, left: true, generation: 11), expected: [0, 1], nowNs: 4_020_000_000)
         precondition(s.count == 1 && s.ready(nowNs: 4_021_000_000, orientation: { _, _ in nil })?.counter == 5)
+        // An exposure that waited for a report is not passed over by the one after it: both
+        // come out, in order, in the turn the report arrives (one in twenty was lost in play).
+        s.reset()
+        s.insert(frame(7, at: 6_000_000_000), expected: [0, 1], nowNs: 6_029_000_000)
+        precondition(s.ready(nowNs: 6_029_000_000, orientation: { _, _ in nil }) == nil)
+        s.insert(frame(8, at: 6_016_666_667, left: true), expected: [0, 1], nowNs: 6_045_000_000)
+        var inOrder: [Int] = []
+        while let f = s.ready(nowNs: 6_045_000_000, orientation: { _, _ in q }) {
+            precondition(Set(f.handOrientations.map(\.index)) == [0, 1]); inOrder.append(f.counter)
+        }
+        precondition(inOrder == [7, 8], "An exposure that waited was dropped or passed over: \(inOrder)")
+        // One still waiting holds back the one after it, for no longer than its own wait.
+        s.insert(frame(9, at: 6_100_000_000), expected: [0, 1], nowNs: 6_129_000_000)
+        s.insert(frame(10, at: 6_116_666_667, left: true), expected: [0, 1], nowNs: 6_145_000_000)
+        precondition(s.ready(nowNs: 6_145_000_000, orientation: { _, _ in nil }) == nil)
+        precondition(s.ready(nowNs: 6_180_000_000, orientation: { _, _ in nil })?.counter == 9)
+        precondition(s.ready(nowNs: 6_180_000_000, orientation: { _, _ in nil })?.counter == 10)
         // A disconnect/optical-history clear can occur before any worker was
         // created. No pending exposure from that source may later become ready.
         s.insert(frame(6, at: 5_000_000_000), expected: [0, 1], nowNs: 5_020_000_000)

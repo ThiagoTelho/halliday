@@ -27,7 +27,8 @@ protocol MouseOwnerDelegate: AnyObject {
     /// Looks around by raw mouse deltas (right-drag).
     func look(dx: Double, dy: Double)
     /// Ownership ended (from the tap thread: Control twice, Option+Esc, empty-space click, watchdog).
-    func mouseOwnershipChanged(_ owned: Bool)
+    /// `byDesktopInput`: ended by the person's own mouse or keyboard.
+    func mouseOwnershipChanged(_ owned: Bool, byDesktopInput: Bool)
     /// The interaction ended with a click outside every window (called after the above).
     func clickedOutsideWindows()
     /// While a window is in use, the button went down / up on one of Halliday's own panels (a
@@ -160,8 +161,9 @@ final class MouseOwner: @unchecked Sendable {
     private func leave(reason: String) {
         stop(reason: reason)
         let byClick = reason == "click on empty space"
+        let byDesktopInput = byClick || reason == "Control twice" || reason == "Option+Esc"
         Task { @MainActor [weak self] in
-            self?.delegate?.mouseOwnershipChanged(false)
+            self?.delegate?.mouseOwnershipChanged(false, byDesktopInput: byDesktopInput)
             if byClick { self?.delegate?.clickedOutsideWindows() }
         }
     }

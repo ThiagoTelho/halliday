@@ -355,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
             focusWasEngaged = false
             pendingExplicitDesktopCapture = false
             setPointerLock(false)
-            if wasOwned { mouseOwnershipChanged(false) }
+            if wasOwned { mouseOwnershipChanged(false, byDesktopInput: false) }
         }
     }
 
@@ -369,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
     private var headsetHz: Float = 90
     private var refreshSwitchTask: Task<Void, Never>?
     private var preferredRefreshKey: String?
+    private var refreshKeeper = HeadsetRefreshKeeper()
 
     init(replayPath: String?) {
         self.replayPath = replayPath
@@ -424,7 +425,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MouseOwnerDelegate {
         self.renderer = renderer
         windowManager = WindowManager(renderer: renderer)
         startGameBridge(renderer)
-        if !CommandLine.arguments.contains("--no-sense") { sense.start() }
+        if !CommandLine.arguments.contains("--no-sense") {
+            sense.start()
+        }
         // Windows a previous run left on its (now gone) virtual display go back to their place.
         windowManager?.ledger.restoreLeftovers()
         if let wm = windowManager {
@@ -654,6 +657,7 @@ if !open, passthroughForVideo {
             MainActor.assumeIsolated {
                 if self?.headsetDisplayNow == nil {
                     self?.preferredRefreshKey = nil
+                    self?.refreshKeeper.reset()
                     self?.refreshSwitchTask?.cancel()
                     self?.headsetDisplayLeft(settled: false)
                 }
@@ -661,7 +665,8 @@ if !open, passthroughForVideo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated {
                 guard let self else { return }
                 self.headsetDisplayLeft(settled: true)
-                if self.headsetWindow != nil, let screen = self.headsetDisplayNow {
+                if self.headsetWindow != nil, let screen = self.headsetDisplayNow,
+                   !self.restoreHeadsetRefresh(screen) {
                     self.adoptHeadsetRefresh(Self.physicalRefreshRate(screen), screen: screen)
                 }
                 _ = self.lookForHeadset()
@@ -1427,24 +1432,37 @@ if !open, passthroughForVideo {
     /// `--cameras MODE [--camera-threshold N] [--leds [CYCLE_MS]]`, for building controller
     /// tracking (ROADMAP W11 E.2): the headset's tracking cameras on while Halliday runs, the
     /// controllers' LEDs pulsing, and a line a second saying what each camera sees.
-    private static let cameraMode: Int? = {
+    private static let askedCameraMode: Int? = {
         let a = CommandLine.arguments
-        // `--cameras MODE` asks for a mode by hand; otherwise hand tracking's own, mode 3: the
-        // bottom pair (views 0 and 1) and the two top cameras (2 and 3) at every exposure.
-        if let i = a.firstIndex(of: "--cameras"), i + 1 < a.count {
-            let v = a[i + 1]
-            return v.hasPrefix("0x") ? Int(v.dropFirst(2), radix: 16) : Int(v)
-        }
-        return trackHands ? (wideCameras ? 0x10 : 3) : nil
+        guard let i = a.firstIndex(of: "--cameras"), i + 1 < a.count else { return nil }
+        let v = a[i + 1]
+        return v.hasPrefix("0x") ? Int(v.dropFirst(2), radix: 16) : Int(v)
     }()
+    /// `--four-cameras` / `--two-cameras`: one mode whatever passthrough does, for comparing.
+    private static let forcedCameraMode: Int? = {
+        let a = CommandLine.arguments
+        if a.contains("--four-cameras") { return CameraModePolicy.fourCameras }
+        if a.contains("--two-cameras") { return CameraModePolicy.bottomPictures }
+        return nil
+    }()
+    /// The mode wanted now (`CameraModePolicy`): with hand tracking, the bottom cameras' whole
+    /// pictures while passthrough is on, all four cameras otherwise.
+    private var cameraModeWanted: Int? {
+        CameraModePolicy.mode(trackHands: Self.trackHands, wide: Self.wideCameras, passthrough: passthrough,
+                              asked: Self.askedCameraMode, forced: Self.forcedCameraMode)
+    }
+    /// The mode last asked of the headset, nil before any (and after its link dropped).
+    private var cameraModeActive: Int?
+    /// What the newest exposure's pictures are, from their own size.
+    private var handGeometry = CameraModePolicy.Geometry()
+    /// The exposure whose top pictures are being waited for, and since when.
+    private var handExposureWaiting: (counter: Int, sinceNs: Int64)?
     /// Camera mode 0x10 for the controllers and passthrough: the bottom cameras' raw fisheye
     /// pictures (about 170° across together, where modes 1 and 3 send rectified crops of 82°),
     /// without the top cameras. Their lens model is the core's `PSVR2_BOTTOM_FISHEYE`. The
     /// default; `--narrow-cameras` goes back to mode 3's four cropped cameras (`--wide-cameras`, the
     /// switch it was behind at first, is still taken and changes nothing).
     private static let wideCameras = !CommandLine.arguments.contains("--narrow-cameras")
-    /// The bottom pair's spots are the raw fisheyes' (mode 0x10).
-    private static var bottomFisheyes: Bool { cameraMode == 0x10 }
     /// The controllers' places from the headset's cameras, live (ROADMAP W11 E.2, stage 4):
     /// camera mode 3 on, the LEDs pulsing in step, a tracker per controller run at every
     /// exposure, and the saber leaving from the hand that points. A log line a second says how
@@ -1487,13 +1505,12 @@ if !open, passthroughForVideo {
     /// `--led-offset MS`: where a pulse's middle falls after the exposure's own time.
     /// `--led-sweep`: the offset steps a millisecond every two seconds, around the whole period,
     /// and the log says how much was seen at each: for finding the offset.
-    private var ledOffsetMs: Double = {
+    /// Without either, each controller's link has its own (`SenseLink.ledOffsetMs`: the
+    /// Mac's Bluetooth and the adapter differ).
+    private var ledOffsetMs: Double? = {
         let a = CommandLine.arguments
-        return a.firstIndex(of: "--led-offset").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil } ?? AppDelegate.defaultLedOffsetMs
+        return a.firstIndex(of: "--led-offset").flatMap { $0 + 1 < a.count ? Double(a[$0 + 1]) : nil }
     }()
-    /// The middle of the offsets at which the LEDs show (a sweep: every exposure
-    /// from −2 to +6.5 ms, none from 8 to 14, with pulses of 2.1 ms).
-    private static let defaultLedOffsetMs = 2.3
     private static let ledSweep = CommandLine.arguments.contains("--led-sweep")
     private static let ledFree = CommandLine.arguments.contains("--led-free")
     private var sweepStart: CFTimeInterval = 0
@@ -1523,27 +1540,28 @@ if !open, passthroughForVideo {
         let now = CACurrentMediaTime()
         if Self.ledSweep {
             if sweepStart == 0 { sweepStart = now; ledOffsetMs = 0 }
+            let swept = ledOffsetMs ?? 0
             if now - sweepStart >= 2 {
                 log(String(format: "[hands] sweep: offset %.1f ms: %.1f LED-sized spots an exposure, left %d and right %d fixes in %d exposures",
-                           ledOffsetMs, Double(sweepSeen.spots) / Double(max(1, sweepSeen.exposures)), sweepSeen.left, sweepSeen.right, sweepSeen.exposures))
+                           swept, Double(sweepSeen.spots) / Double(max(1, sweepSeen.exposures)), sweepSeen.left, sweepSeen.right, sweepSeen.exposures))
                 sweepSeen = (0, 0, 0, 0)
                 sweepStart = now
-                ledOffsetMs = (ledOffsetMs + 1).truncatingRemainder(dividingBy: 17)
+                ledOffsetMs = (swept + 1).truncatingRemainder(dividingBy: 17)
             }
         }
         guard now - ledSyncTime >= 0.1 else { return }
         ledSyncTime = now
         if Settings.shared.senseLEDFeedback {
             sense.synchronizeLEDs(counter: Int64(v.counter), exposureHostNs: v.exposureHostNs,
-                periodNs: exposurePeriod, centreOffsetNs: Int64(ledOffsetMs * 1e6),
+                periodNs: exposurePeriod, askedOffsetMs: ledOffsetMs,
                 excluding: [])
             return
         }
         // A pulse at the newest exposure (already past, as Monado gives it), and one every period
         // after it. With a moment still to come, 50 ms ahead, the LEDs never lit at any offset.
-        let target = v.exposureHostNs + Int64(ledOffsetMs * 1e6)
         for (hand, c) in handClocks {
-            guard let offset = c.offsets.min(), c.offsets.count >= 30 else { continue }
+            guard let offset = c.offsets.min(), c.offsets.count >= 30, let link = sense.link(hand) else { continue }
+            let target = v.exposureHostNs + link.ledOffsetNs(asked: ledOffsetMs)
             let ticks = (target - offset) * 3 / 1000
             sense.syncLEDs(hand, position: UInt32(truncatingIfNeeded: ticks), cycleNs: exposurePeriod)
         }
@@ -1551,6 +1569,26 @@ if !open, passthroughForVideo {
 
     /// A controller's place for drawing, while it was seen within the last three seconds.
     /// Called once a frame for the hand that points.
+    /// Where each hand is taken to be while the cameras don't see it (`LostHandGuess`), the
+    /// newest fix's exposure it works from, and this frame's answer for the beam's start.
+    private var lostHands: [SenseControllers.Hand: LostHandGuess] = [:]
+    private var handFixNs: [SenseControllers.Hand: Int64] = [:]
+    private var handGuessed: [SenseControllers.Hand: SIMD3<Float>] = [:]
+    private var lostHandGeneration: UInt64 = 0
+
+    /// A hand's place for a game or the beam: the fused place while the cameras see the
+    /// hand, the best guess once they don't (nil until they have seen it once).
+    private func handPlaceOrGuess(_ hand: SenseControllers.Hand, atNs targetNs: Int64, aim: simd_quatf,
+                                  head: HeadPose) -> LostHandGuess.Place? {
+        // A recenter or a relocalization moves the room under the anchor.
+        let generation = UInt64(head.trackingGeneration)
+        if generation != lostHandGeneration { lostHandGeneration = generation; lostHands.removeAll() }
+        let tracked = handPlace(hand, atNs: targetNs)
+        guard Self.fusesHands else { return tracked.map { .init(position: $0, seen: true) } }
+        return lostHands[hand, default: LostHandGuess()].place(tracked: tracked, fixNs: handFixNs[hand],
+            atNs: targetNs, aim: aim, head: head.position)
+    }
+
     private func handPlace(_ hand: SenseControllers.Hand, atNs targetNs: Int64? = nil) -> SIMD3<Float>? {
         // The cameras' fixes fused with the controller's accelerometer, for the moment this
         // frame is seen (`tracking/place.rs`): between fixes, through short losses, and ahead
@@ -1622,7 +1660,7 @@ if !open, passthroughForVideo {
         guard newSource || now - handCameraProfilePolled >= 1 else { return }
         handCameraProfilePolled = now
         let identity = headset.hardwareIdentity
-        let profile = Self.bottomFisheyes ? CameraTrackingProfiles.load(for: identity,
+        let profile = handGeometry.fisheyes ? CameraTrackingProfiles.load(for: identity,
             from: RuntimePaths.support.appendingPathComponent("camera-tracking-calibration.json")) : nil
         let alignment = profile?.rightFisheyeRotation ?? .zero
         let changed = newSource || identity != handCameraIdentity || profile != handCameraProfile || alignment != handFisheyeAlignment
@@ -1646,6 +1684,8 @@ if !open, passthroughForVideo {
                 senseHeading[hand] = current - seen
             }
             sense.clearOpticalPlace(hand)
+            lostHands[hand] = nil
+            handFixNs[hand] = nil
         }
         handPlaces.removeAll()
         handShown.removeAll()
@@ -1666,11 +1706,19 @@ if !open, passthroughForVideo {
             handExposure = -1
         }
         let nowNs = hostTimeNs()
-        if let l = headset.cameraView(0), let r = headset.cameraView(1), l.counter == r.counter {
+        snapshot: if let l = headset.cameraView(0), let r = headset.cameraView(1), l.counter == r.counter {
             if l.counter < handExposure { discardHandTrackingWork() }
             if l.counter != handExposure, l.exposureHostNs != 0,
                let head = headset.predict(atHostNs: l.exposureHostNs) {
+                // Mode 4's top pictures come a few milliseconds after the bottom ones.
+                let geometry = CameraModePolicy.geometry(viewWidth: l.width)
+                if handExposureWaiting?.counter != l.counter { handExposureWaiting = (l.counter, nowNs) }
+                guard CameraModePolicy.ready(fourFisheyes: geometry.fourFisheyes, bottomCounter: l.counter,
+                        topCounters: [2, 3].map { headset.cameraView($0)?.counter },
+                        waitedNs: nowNs - (handExposureWaiting?.sinceNs ?? nowNs)) else { break snapshot }
+                handExposureWaiting = nil
                 handExposure = l.counter
+                handGeometry = geometry
                 handExposures += 1
                 sweepSeen.exposures += 1
                 sweepSeen.spots += l.spots.filter { $0.area >= 4 && $0.area <= 400 }.count
@@ -1687,17 +1735,22 @@ if !open, passthroughForVideo {
                 }
                 let frame = HandTrackingWorker.Frame(counter: l.counter, exposureHostNs: l.exposureHostNs,
                     headOrientation: head.orientation.vector, headPosition: head.position, heightLift: usb?.heightLift ?? 0,
-                    handOrientations: orientations, views: [left, right, top[0], top[1]], fisheyes: Self.bottomFisheyes,
-                    fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
+                    handOrientations: orientations, views: [left, right, top[0], top[1]], fisheyes: handGeometry.fisheyes,
+                    fourFisheyes: handGeometry.fourFisheyes, fisheyeAlignment: handFisheyeAlignment, trackingGeneration: head.trackingGeneration)
                 handExposureStaging.insert(frame, expected: expected, nowNs: nowNs)
             }
         }
         // Retry between camera arrivals too: a late Bluetooth bracket must be
         // attached to its original exposure, not silently erase this hand.
-        guard let ready = handExposureStaging.ready(nowNs: nowNs, orientation: { index, exposure in
+        // Every exposure that is ready, oldest first: one that waited for a report and the one
+        // after it are often ready in the same turn.
+        while let ready = handExposureStaging.ready(nowNs: nowNs, orientation: { index, exposure in
             guard let hand = SenseControllers.Hand(rawValue: index) else { return nil }
             return sense.orientation(hand, atHostNs: exposure)?.vector
-        }) else { return }
+        }) { submitHandExposure(ready) }
+    }
+
+    private func submitHandExposure(_ ready: HandTrackingWorker.Frame) {
         if handTrackingWorker == nil {
             handWorkerEpoch &+= 1
             let epoch = handWorkerEpoch
@@ -1727,7 +1780,7 @@ if !open, passthroughForVideo {
         let frame = output.frame
         if frame.trackingGeneration != 0, let current = lastHead?.trackingGeneration,
            current != 0, current != frame.trackingGeneration { return }
-        guard frame.fisheyes == Self.bottomFisheyes, frame.fisheyeAlignment == handFisheyeAlignment else { return }
+        guard frame.fisheyes == handGeometry.fisheyes, frame.fourFisheyes == handGeometry.fourFisheyes, frame.fisheyeAlignment == handFisheyeAlignment else { return }
         let age = hostTimeNs() - frame.exposureHostNs
         guard frame.exposureHostNs > lastHandResultExposure, age >= -20_000_000, age <= 250_000_000 else { return }
         lastHandResultExposure = frame.exposureHostNs
@@ -1745,16 +1798,20 @@ if !open, passthroughForVideo {
             }
             handPlaces[hand] = (at, CACurrentMediaTime(), exposed, velocity)
             sense.placeFix(hand, ns: frame.exposureHostNs, at)
+            handFixNs[hand] = frame.exposureHostNs
             // The controller has no compass, and its heading drifts (up to 12° a minute): the
             // cameras see where it really points. Eased, and taken the short way round.
             if fix.sightings >= 8 {
                 if Settings.shared.senseLEDFeedback {
                     sense.confirmLEDVisibility(hand, counter: Int64(frame.counter), exposureHostNs: frame.exposureHostNs)
                 }
+                // How much of it: eased while close, whole once far (a swing turned further
+                // than the controller's reports told).
+                let correction = CameraOrientationCorrection(compensates: Settings.shared.senseMotionCompensation)
                 var heading = fix.heading
                 if let before = seenHeading[hand] {
                     let step = atan2(sin(heading - before), cos(heading - before))
-                    heading = before + step * 0.2
+                    heading = before + step * correction.headingWeight(difference: step)
                 }
                 seenHeading[hand] = heading
                 sense.setRoomYaw(hand, heading)
@@ -1762,18 +1819,24 @@ if !open, passthroughForVideo {
                 // The lean too (solved from eight sightings on, held near its running value).
                 let lean = SIMD3<Float>(fix.tilt.x, 0, fix.tilt.y)
                 let before = leanSeen[hand].map { CACurrentMediaTime() - $0.time < 0.5 ? $0.turn : .zero } ?? .zero
-                leanSeen[hand] = (simd_mix(before, lean, SIMD3(repeating: 0.3)), CACurrentMediaTime())
+                let part = correction.leanWeight(difference: simd_length(lean - before))
+                let eased = simd_mix(before, lean, SIMD3(repeating: part))
+                leanSeen[hand] = (eased, CACurrentMediaTime())
+                sense.setRoomLean(hand, eased)
+            }
+            if HandCapture.shared.isOn {
+                HandCapture.shared.write(HandCaptureFormat.fix(hand: hand.name, exposureNs: frame.exposureHostNs,
+                    counter: Int64(frame.counter), inHead: fix.position, inRoom: at, heading: fix.heading,
+                    tilt: SIMD2(fix.tilt.x, fix.tilt.y), sightings: Int(fix.sightings), rms: fix.rms))
             }
             let s = handStats[hand] ?? (0, 0, 0)
             handStats[hand] = (s.fixes + 1, s.sightings + Int(fix.sightings), s.rms + fix.rms)
             if hand == .left { sweepSeen.left += 1 } else { sweepSeen.right += 1 }
         }
     }
-    private var cameraStarted = false
     private var cameraLogTime: CFTimeInterval = 0
     private var cameraFrames = [Int](repeating: 0, count: 4)
     private var ledsStarted = false
-    private var cameraDump: FileHandle?
     private var cameraDumped = [Int](repeating: -1, count: 4)
     private var cameraDumpStarted: CFTimeInterval?
     private var cameraDumpFinished = false
@@ -1874,13 +1937,15 @@ if !open, passthroughForVideo {
             // The session forgets the camera mode when the link drops (its reads fail), so the
             // mode is asked for again once the headset is back: the cameras stayed off after a
             // reconnection, and with them the controllers' places.
-            cameraStarted = false
+            cameraModeActive = nil
             return
         }
-        guard let mode = Self.cameraMode ?? (passthrough ? (Self.wideCameras ? 0x10 : 1) : nil) else { return }
+        guard let mode = cameraModeWanted else { return }
         let a = CommandLine.arguments
-        if !cameraStarted {
-            cameraStarted = true
+        if mode != cameraModeActive {
+            // Also at a change of passthrough: the headset has no mode with both a picture
+            // for passthrough and the top cameras (`CameraModePolicy`).
+            cameraModeActive = mode
             let threshold = a.firstIndex(of: "--camera-threshold").flatMap { $0 + 1 < a.count ? Int(a[$0 + 1]) : nil } ?? 200
             headset.setCamera(mode: mode, threshold: threshold)
             log("[cameras] mode \(mode), spots at or above \(threshold)")
@@ -1908,17 +1973,15 @@ if !open, passthroughForVideo {
         // `--camera-dump FILE`: every new frame's spots, with the controllers' orientations and
         // the head's pose, a line of text each, for working the geometry out afterwards.
         if !cameraDumpFinished, let i = a.firstIndex(of: "--camera-dump"), i + 1 < a.count {
-            if cameraDump == nil {
-                FileManager.default.createFile(atPath: a[i + 1], contents: nil)
-                cameraDump = FileHandle(forWritingAtPath: a[i + 1])
+            if cameraDumpStarted == nil {
+                if !HandCapture.shared.start(path: a[i + 1]) { log("[hands diagnostic] couldn't write the camera capture") }
                 cameraDumpStarted = CACurrentMediaTime()
             }
             let duration = a.firstIndex(of: "--camera-dump-seconds").flatMap {
                 $0 + 1 < a.count ? Double(a[$0 + 1]) : nil
             }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             if let duration, let started = cameraDumpStarted, CACurrentMediaTime() - started >= duration {
-                try? cameraDump?.close()
-                cameraDump = nil
+                HandCapture.shared.stop()
                 cameraDumpFinished = true
                 log("[hands diagnostic] camera capture completed")
             }
@@ -1926,7 +1989,7 @@ if !open, passthroughForVideo {
                 guard let v = headset.cameraView(view), v.counter != cameraDumped[view] else { continue }
                 cameraDumped[view] = v.counter
                 var line = "frame \(v.counter) view \(view) t \(v.exposureHostNs) size \(v.width) \(v.height) spots"
-                for spot in v.spots.filter({ (4...450).contains($0.area) }).prefix(128) {
+                for spot in v.spots.filter({ ((handGeometry.fourFisheyes ? 1 : 4)...450).contains($0.area) }).prefix(128) {
                     line += String(format: " %.2f,%.2f,%d,%d", spot.x, spot.y, spot.area, spot.peak)
                 }
                 // Each controller's orientation is its newest report's: `…-at` is when that
@@ -1950,7 +2013,7 @@ if !open, passthroughForVideo {
                                    h.orientation.imag.x, h.orientation.imag.y, h.orientation.imag.z, h.orientation.real)
                 }
                 line += " now \(now)"
-                cameraDump?.write((line + "\n").data(using: .utf8)!)
+                HandCapture.shared.write(line)
             }
         }
         let now = CACurrentMediaTime()
@@ -1982,6 +2045,10 @@ if !open, passthroughForVideo {
                               Float(s.sightings) / Float(s.fixes), s.rms / Float(s.fixes), at.x, at.y, at.z)
             }
             log("[hands] \(handExposures) exposures: " + hands.joined(separator: " · "))
+            let fromAdapter = sense.takeAdapterReports()
+            if fromAdapter.contains(where: { $0 > 0 }) {
+                log("[sense] adapter: \(fromAdapter[0]) left and \(fromAdapter[1]) right reports since the last line")
+            }
             let timing = handExposureStaging.takeDiagnostics()
             if timing.delayed.contains(where: { $0 > 0 }) || timing.expired.contains(where: { $0 > 0 }) || timing.overflowDropped > 0 {
                 log("[hands timing] bracket delayed L=\(timing.delayed[0]) R=\(timing.delayed[1]); recovered L=\(timing.recovered[0]) R=\(timing.recovered[1]); expired L=\(timing.expired[0]) R=\(timing.expired[1]); queue dropped=\(timing.overflowDropped)")
@@ -2004,6 +2071,7 @@ if !open, passthroughForVideo {
                 senseSeeded.remove(hand)
                 senseButtons[hand] = nil
                 game?.realHands[slot] = nil
+                handGuessed[hand] = nil
                 continue
             }
             if senseSeeded.insert(hand).inserted {
@@ -2042,10 +2110,20 @@ if !open, passthroughForVideo {
                 let forward = head.orientation.act(SIMD3<Float>(0, 0, -1))
                 let heading = simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
                 let guess = head.position + heading.act(SIMD3(hand == .left ? -0.20 : 0.20, -0.30, -0.42))
+                let gameAim = GameControllerAlignment.senseOrientation(senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds),
+                    pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt)
+                // Out of the cameras' sight the hand is where it most likely went (carried
+                // about the elbow by the controller's own turning), not a spot in front.
+                let placed = handPlaceOrGuess(hand, atNs: predicted.targetHostNs, aim: gameAim, head: head)
+                let seenPlace = placed?.position
+                if HandCapture.shared.isOn {
+                    HandCapture.shared.write(HandCaptureFormat.pose(hand: hand.name, nowNs: hostTimeNs(),
+                        targetNs: predicted.targetHostNs, position: seenPlace ?? guess,
+                        orientation: gameAim.vector, seen: placed?.seen == true))
+                }
                 game.realHands[slot] = GameBridge.RealHand(
-                    position: handPlace(hand, atNs: predicted.targetHostNs) ?? guess,
-                    orientation: GameControllerAlignment.senseOrientation(senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds),
-                        pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt),
+                    position: seenPlace ?? guess,
+                    orientation: gameAim,
                     trigger: state.trigger, triggerPressed: state.buttons.contains(.trigger), grip: state.buttons.contains(.grip),
                     stick: state.stick, stickClick: state.buttons.contains(.stick), stickTouch: state.buttons.contains(.stickTouch),
                     lower: state.buttons.contains(.lower), upper: state.buttons.contains(.upper), menu: state.buttons.contains(.menu),
@@ -2080,7 +2158,13 @@ if !open, passthroughForVideo {
             if pressed.contains(.lower), video?.isOpen == true {
                 if chromeShown { dismissChrome() } else { chromeDismissed = false; lastPointerActivity = now }
             }
-            var aim = senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds).act(SIMD3<Float>(0, 0, -1))
+            let pointerAim = senseAim(hand, predicted.orientation, atTime: predicted.targetSeconds)
+            var aim = pointerAim.act(SIMD3<Float>(0, 0, -1))
+            // The beam's start while the cameras don't see the hand (`LostHandGuess`).
+            let placed = handPlaceOrGuess(hand, atNs: predicted.targetHostNs,
+                aim: GameControllerAlignment.senseOrientation(pointerAim, pointerMountRadians: senseTilt[hand] ?? SenseAimDefaults.tilt),
+                head: head)
+            handGuessed[hand] = placed?.seen == false ? placed?.position : nil
             // The pointer is a ray from the head; the hand is somewhere else. Where the cameras
             // see the hand, the pointer goes to what the hand's own ray meets (4 m out when it
             // meets nothing): taken from the head, a controller aimed at something near, the
@@ -2187,7 +2271,7 @@ if !open, passthroughForVideo {
     private func takeKeyboard() {
         if mouseOwner.isOn {
             mouseOwner.stop(reason: "typing in Halliday")
-            mouseOwnershipChanged(false)
+            mouseOwnershipChanged(false, byDesktopInput: false)
         }
         // Typing is an explicit keyboard request; it does not capture the OS
         // mouse when a controller operates the VR field.
@@ -3003,6 +3087,7 @@ if !open, passthroughForVideo {
         let s = Settings.shared
         updatePerformanceHUD()
         sense.setLEDFeedbackEnabled(s.senseLEDFeedback)
+        sense.setMotionCompensation(s.senseMotionCompensation)
         sense.setHapticsFocused(game?.isPresenting != true || game?.controllerHapticsFocused == true)
         renderer?.prepareSpacewarpIfEnabled()
         Motion.reduced = s.reduceMotion
@@ -3483,7 +3568,7 @@ if !open, passthroughForVideo {
             if started, let b { self?.currentBrowser = b.window.windowNumber }
             guard let self, started, mouseOwner.isOn else { return }
             mouseOwner.stop(reason: "page entered VR")
-            mouseOwnershipChanged(false)
+            mouseOwnershipChanged(false, byDesktopInput: false)
         }
         // "Watch in VR": the page's video moves to the native player, with the page's session.
         b.onWatchInVR = { [weak self, weak b] video in
@@ -3506,7 +3591,7 @@ if !open, passthroughForVideo {
             // The address bar is typed in Halliday: leave the page and take the keyboard.
             if mouseOwner.isOn {
                 mouseOwner.stop(reason: "address bar")
-                mouseOwnershipChanged(false)
+                mouseOwnershipChanged(false, byDesktopInput: false)
             } else {
                 activateSceneApplication()
                 raiseSceneWindowForDesktopInput()
@@ -3598,7 +3683,7 @@ if !open, passthroughForVideo {
         // misses them must not fall through to a captured Mac window.
         guard controllerPointerPolicy.allowsNativeControllerEvents else { return false }
         guard let wm = windowManager, wm.checkInputPermission(), mouseOwner.start() else { return true }
-        mouseOwnershipChanged(true)
+        mouseOwnershipChanged(true, byDesktopInput: false)
         mouseOwner.press(hit, rightButton: rightButton)
         windowManager?.inUse = hit.window.windowID
         return true
@@ -4135,6 +4220,22 @@ if !open, passthroughForVideo {
         companion?.model.refresh()
     }
 
+    /// After a change of the Mac's displays: macOS puts the headset back at 90 Hz when the
+    /// displays are rearranged (the browser's virtual display arriving does it), so the rate
+    /// the person chose is asked for again, as often as `HeadsetRefreshKeeper` allows. True
+    /// when it was asked for: the rate macOS left is then not taken on.
+    private func restoreHeadsetRefresh(_ screen: NSScreen) -> Bool {
+        guard onHeadset, let id = Self.displayID(screen) else { return false }
+        let wanted = Settings.shared.headsetRefreshHz
+        let current = PSVR2RefreshModes.currentRate(for: id)
+        guard refreshKeeper.shouldRestore(wanted: wanted, current: current,
+            available: availableHeadsetRefreshRates, switching: refreshSwitchTask != nil,
+            now: CACurrentMediaTime()) else { return false }
+        log("[display] the headset was put at \(current ?? 0) Hz by a change of displays: asking for \(wanted) again")
+        requestHeadsetRefresh(wanted)
+        return refreshSwitchTask != nil
+    }
+
     /// Restore a deliberately chosen mode once per display connection, after
     /// the real headset view and game bridge exist. No repeated failed requests.
     private func applyPreferredHeadsetRefresh() {
@@ -4248,6 +4349,11 @@ if !open, passthroughForVideo {
             m.onBackToHeadset = { [weak self] in self?.backToHeadset() }
             m.onDesktopMode = { [weak self] on in self?.setDesktopMode(on) }
             m.onLookForHeadset = { [weak self] in self?.lookForHeadset(asked: true) ?? "" }
+            m.onAdapterPairing = { [weak self] on in self?.sense.setAdapterPairing(on) }
+            m.onAdapterLook = { [weak self] in self?.sense.lookForAdapterNow() }
+            m.onAdapterForget = { [weak self] hand in
+                if let hand = SenseControllers.Hand(rawValue: hand) { self?.sense.forgetOnAdapter(hand) }
+            }
             m.onRefreshRate = { [weak self] hz in self?.requestHeadsetRefresh(hz) }
             // The app's ordinary quit: a running game is asked to quit, windows go back.
             m.onQuit = { NSApp.terminate(nil) }
@@ -4359,7 +4465,23 @@ if !open, passthroughForVideo {
         s.refreshSwitching = refreshSwitchTask != nil
         s.framesPerSecond = shownFramesPerSecond
         for (hand, name) in [(SenseControllers.Hand.left, "Left"), (.right, "Right")] {
-            if let state = sense.state(hand) { s.controllers.append("\(name) · \(state.batteryPercent)%\(state.charging ? ", charging" : "")") }
+            if let state = sense.state(hand) {
+                s.controllers.append(SenseAdapterSummary.controllerLine(name: name, battery: state.batteryPercent, charging: state.charging,
+                    link: sense.link(hand), reportsPerSecond: sense.adapterReportsPerSecond(hand)))
+            }
+        }
+        s.adapter = sense.adapterSummary
+        s.controllerStates = [(SenseControllers.Hand.left, "Left"), (.right, "Right")].map { hand, name in
+            var c = SenseControllerStatus(name: name)
+            c.pairedWithAdapter = hand == .left ? s.adapter.pairedLeft : s.adapter.pairedRight
+            if let state = sense.state(hand) {
+                c.connected = true
+                c.battery = state.batteryPercent
+                c.charging = state.charging
+                c.link = sense.link(hand)
+                c.reportsPerSecond = sense.adapterReportsPerSecond(hand)
+            }
+            return c
         }
         if let game, game.isPresenting {
             s.playing = GameLibrary.shared.displayName(forExecutable: game.appName)
@@ -4951,7 +5073,7 @@ if !open, passthroughForVideo {
         // The beam's start goes from where the cameras see the hand to the guess beside the
         // body when the hand has been out of their sight for a moment (`PlaceTuning.unseen`),
         // and back when it is found: glided over, not jumped.
-        let startTarget = seen ?? head.position + heading.act(senseHasPointer ? SIMD3(side * 0.20, -0.30, -0.42) : SIMD3(0.10, -0.30, -0.12))
+        let startTarget = seen ?? (senseHasPointer ? handGuessed[senseHand] : nil) ?? head.position + heading.act(senseHasPointer ? SIMD3(side * 0.20, -0.30, -0.42) : SIMD3(0.10, -0.30, -0.12))
         if let last = beamStartLast, (seen != nil) != beamStartSeen, senseHasPointer, simd_distance(last, startTarget) < 1.5 {
             beamStartOffset += last - startTarget
         }
@@ -5185,7 +5307,7 @@ if !open, passthroughForVideo {
         return true
     }
 
-    func mouseOwnershipChanged(_ owned: Bool) {
+    func mouseOwnershipChanged(_ owned: Bool, byDesktopInput: Bool) {
         // While Halliday owns the mouse, the preview window lets clicks through to the windows
         // behind it (the redirected events land on the real windows' positions).
         window?.ignoresMouseEvents = ControllerPointerPolicy.windowPassesClicks(
@@ -5194,7 +5316,7 @@ if !open, passthroughForVideo {
         // The tap positions the real cursor itself while a window is in use.
         if owned { setPointerLock(false) }
         if !owned {
-            guard controllerPointerPolicy.allowsAutomaticReclaim else {
+            guard let intent = controllerPointerPolicy.reclaim(after: byDesktopInput ? .desktopInput : .other) else {
                 pointerEngaged = false
                 focusWasEngaged = false
                 setPointerLock(false)
@@ -5206,7 +5328,7 @@ if !open, passthroughForVideo {
             raiseSceneWindowForDesktopInput()
             window?.makeFirstResponder(view)
             pointerEngaged = true
-            setPointerLock(true)
+            setPointerLock(true, intent: intent)
         }
         updateTitle()
     }

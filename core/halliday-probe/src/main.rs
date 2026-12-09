@@ -85,9 +85,22 @@ fn main() -> ExitCode {
             Some(path) => apk(path, args.iter().any(|a| a == "--xml")),
             None => Err("apk needs the AndroidManifest.xml taken out of an APK".into()),
         },
+        Some("hands-pair") => match args.get(1) {
+            Some(path) => hands_pair(path, &args[2..]),
+            None => Err("hands-pair needs a capture".into()),
+        },
+        Some("hands-place") => match args.get(1) {
+            Some(path) => hands_place(path, &args[2..]),
+            None => Err("hands-place needs a capture".into()),
+        },
         Some("hands") => match args.get(1) {
             Some(path) => hands(path, &args[2..]),
             None => Err("hands needs a file written by Halliday's --camera-dump".into()),
+        },
+        Some("adapter") => adapter(&args[1..]),
+        Some("spot-middles") => match args.get(1) {
+            Some(folder) => spot_middles(folder),
+            None => Err("spot-middles needs a FOLDER of saved pictures".into()),
         },
         Some("reset") => reset(),
         Some("imu") => match args.get(1) {
@@ -625,6 +638,1156 @@ fn apk(path: &str, xml: bool) -> Result<(), Error> {
 /// The controllers' places through a capture of the bottom cameras' spots (Halliday's
 /// `--camera-dump FILE`), with the cameras' built-in numbers; `--fit` fits those numbers to the
 /// capture first, `--list` prints every fix.
+/// The live two-controller tracker over a capture (the fisheye mode's too): how often each
+/// controller is found, how long its losses last, and how that compares with the fixes the
+/// app made live (the capture's `fix` lines).
+fn hands_pair(path: &str, args: &[String]) -> Result<(), Error> {
+    if args.iter().any(|a| a == "--led-table") {
+        for (h, hand) in [
+            halliday_core::sense::Hand::Left,
+            halliday_core::sense::Hand::Right,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (i, led) in halliday_core::tracking::leds::sense_leds(hand)
+                .iter()
+                .enumerate()
+            {
+                println!(
+                    "{h} {i} {:.6} {:.6} {:.6} {:.5} {:.5} {:.5}",
+                    led.position[0],
+                    led.position[1],
+                    led.position[2],
+                    led.normal[0],
+                    led.normal[1],
+                    led.normal[2]
+                );
+            }
+        }
+        return Ok(());
+    }
+    use halliday_core::tracking::hands::{PairedHandTracker, at_exposure, parse_dump};
+    let text = std::fs::read_to_string(path)?;
+    let mut frames = parse_dump(&text);
+    let lag: f64 = match args.iter().position(|a| a == "--lag") {
+        Some(i) => args.get(i + 1).ok_or("--lag needs milliseconds")?.parse()?,
+        None => 0.0,
+    };
+    if !args.iter().any(|a| a == "--newest") {
+        at_exposure(&mut frames, (lag * 1e6) as i64);
+    }
+    // `--bottom-only`: a four-camera capture replayed without its top cameras' spots, to
+    // tell what they add and what they disturb.
+    if args.iter().any(|a| a == "--bottom-only") {
+        for frame in &mut frames {
+            frame.top = [Vec::new(), Vec::new()];
+        }
+    }
+    let fisheyes = text
+        .lines()
+        .find(|l| l.starts_with("frame "))
+        .is_some_and(|l| l.contains(" size 1000 1016 "));
+    // The live fixes, by hand and exposure counter; the play window is where poses were given.
+    let mut live: [std::collections::BTreeSet<u64>; 2] = Default::default();
+    let mut window: Option<(u64, u64)> = None;
+    for line in text.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t.first().copied() {
+            Some("fix") if t.len() > 3 => {
+                let h = usize::from(t[1] == "right");
+                if let Ok(c) = t[3].parse() {
+                    live[h].insert(c);
+                }
+            }
+            Some("pose") if t.len() > 2 => {
+                if let Ok(ns) = t[2].parse::<u64>() {
+                    window = Some(window.map_or((ns, ns), |(a, b)| (a.min(ns), b.max(ns))));
+                }
+            }
+            _ => {}
+        }
+    }
+    // Camera mode 4's capture: four fisheye pictures of 512 x 508.
+    let four = text
+        .lines()
+        .find(|l| l.starts_with("frame "))
+        .is_some_and(|l| l.contains(" size 512 508 "));
+    if args.iter().any(|a| a == "--bottom-only") {
+        for frame in &mut frames {
+            frame.top = [Vec::new(), Vec::new()];
+        }
+    }
+    let all = args.iter().any(|a| a == "--all");
+    let mut tracker = PairedHandTracker::new();
+    tracker.set_bottom_fisheyes(fisheyes);
+    tracker.set_four_fisheyes(four);
+    // `--alignment X,Y,Z`: this headset's right camera turned by that much (radians), as a
+    // camera profile gives it.
+    if let Some(i) = args.iter().position(|a| a == "--alignment") {
+        let v: Vec<f64> = args
+            .get(i + 1)
+            .ok_or("--alignment needs X,Y,Z")?
+            .split(',')
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        let [x, y, z] = v[..] else {
+            return Err("--alignment needs X,Y,Z".into());
+        };
+        if !tracker.set_bottom_fisheye_alignment([x, y, z]) {
+            return Err("that alignment is beyond what a headset can be off by".into());
+        }
+    }
+    let list = args.iter().any(|a| a == "--list");
+    let mut exposures = 0u64;
+    let mut found = [0u64; 2];
+    let mut both = [0u64; 2];
+    let mut live_found = [0u64; 2];
+    let mut with_orientation = [0u64; 2];
+    let mut last: [Option<u64>; 2] = [None; 2];
+    let mut losses: [Vec<f64>; 2] = Default::default();
+    let mut leans: [Vec<f64>; 2] = Default::default();
+    let mut lean_sum = [[0.0f64; 2]; 2];
+    let first = frames.first().map_or(0, |f| f.t_ns);
+    // `--why N`: at one unfound exposure in N, what a fit with nothing held back finds.
+    let why: Option<u64> = match args.iter().position(|a| a == "--why") {
+        Some(i) => Some(args.get(i + 1).ok_or("--why needs a number")?.parse()?),
+        None => None,
+    };
+    // `--sightings FILE`: every fix's LEDs as the cameras saw them, with the controller's
+    // rotation and place the fix found (in the bottom pair's frame), for fitting the lenses.
+    let mut sightings_out = match args.iter().position(|a| a == "--sightings") {
+        Some(i) => Some(std::io::BufWriter::new(File::create(
+            args.get(i + 1).ok_or("--sightings needs a FILE")?,
+        )?)),
+        None => None,
+    };
+    // `--feed PART`: how much of a fix's lean goes into the orientation the next exposures
+    // are fitted from (the tracker's own unless given; 0 for none).
+    if let Some(i) = args.iter().position(|a| a == "--feed") {
+        tracker.set_lean_feedback(
+            args.get(i + 1)
+                .ok_or("--feed needs a part, 0 to 1")?
+                .parse()?,
+        );
+    }
+    let lost_list = args.iter().any(|a| a == "--lost");
+    // `--gravity`: where a controller pauses, its accelerometer says where up is. How far
+    // from it the controller's own orientation puts up, and the orientation the cameras
+    // corrected. Each report: its arrival, up in the controller's axes, whether it rests.
+    let gravity = args.iter().any(|a| a == "--gravity");
+    let mut rests: [Vec<(u64, [f32; 3], bool)>; 2] = Default::default();
+    if gravity {
+        for line in text.lines() {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            if t.first() != Some(&"report") || t.len() < 4 || t[3].len() < 60 {
+                continue;
+            }
+            let h = usize::from(t[1] == "right");
+            let Ok(at) = t[2].parse::<u64>() else {
+                continue;
+            };
+            let byte = |i: usize| u8::from_str_radix(&t[3][2 * i..2 * i + 2], 16).unwrap_or(0);
+            let short = |i: usize| f32::from(i16::from_le_bytes([byte(i), byte(i + 1)]));
+            let gyro = [short(17), short(19), short(21)].map(|v| v * 540f32.to_radians() / 4420.0);
+            let accel = [short(23), short(25), short(27)];
+            let g = accel.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let rate = gyro.iter().map(|v| v * v).sum::<f32>().sqrt();
+            rests[h].push((
+                at,
+                accel.map(|v| v / g.max(1.0)),
+                (g / 4080.0 - 1.0).abs() < 0.04 && rate < 40f32.to_radians(),
+            ));
+        }
+    }
+    // Up's error, degrees: the controller's own, the corrected; and whether it had only just
+    // paused.
+    let mut ups: [Vec<(f32, f32, bool)>; 2] = Default::default();
+    let scale = if four {
+        f64::from(halliday_core::tracking::stereo::MODE4_SCALE)
+    } else {
+        1.0
+    };
+    let mut asked = 0u64;
+    // How long the tracker took on an exposure: with a hand lost, and with both found.
+    let mut solve_ms: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    // Each exposure's picture width: a session changes camera mode as passthrough goes on and
+    // off, and the geometry follows the picture, as in the app (`CameraModePolicy.geometry`).
+    // (Replayed with the first exposure's geometry throughout, both hands were "lost" for
+    // as long as the other mode lasted.)
+    let widths: std::collections::HashMap<u64, u32> = text
+        .lines()
+        .filter(|l| l.starts_with("frame ") && l.contains(" view 0 "))
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let size = t.iter().position(|x| *x == "size")?;
+            Some((t.get(1)?.parse().ok()?, t.get(size + 1)?.parse().ok()?))
+        })
+        .collect();
+    let mut modes_seen = std::collections::BTreeSet::new();
+    let mut applied = (fisheyes, four);
+    for frame in &frames {
+        if let Some(&width) = widths.get(&frame.counter) {
+            let geometry =
+                halliday_core::tracking::hands::picture_geometry(width, (fisheyes, four));
+            // Only at a change: setting one starts the tracking over.
+            if applied != geometry {
+                tracker.set_four_fisheyes(false);
+                tracker.set_bottom_fisheyes(geometry.0);
+                tracker.set_four_fisheyes(geometry.1);
+                applied = geometry;
+            }
+            modes_seen.insert(geometry);
+        }
+        let before = why.map(|_| tracker.clone());
+        let started = Instant::now();
+        let fixes = tracker.update_frame(frame);
+        solve_ms[usize::from(fixes.iter().all(Option::is_some))]
+            .push(started.elapsed().as_secs_f64() * 1e3);
+        if let (Some(every), Some(before)) = (why, before)
+            && window.is_none_or(|(a, b)| frame.t_ns >= a && frame.t_ns <= b)
+            && fixes.iter().any(Option::is_none)
+        {
+            asked += 1;
+            if asked % every == 0 {
+                let unheld = before.unheld(frame);
+                for h in 0..2 {
+                    if fixes[h].is_some() {
+                        continue;
+                    }
+                    let spots = [frame.left.len(), frame.right.len()];
+                    match unheld[h] {
+                        Some(u) => println!(
+                            "why {} {:.3} spots {} {} points {} best {} ({}+{}) rms {:.2} strong {} alone {} heading-off {:+.0} tilt {:+.0} {:+.0} dist {:.2} at {:+.2} {:+.2} {:+.2} lost {} settled {} moved {:.2} other {}",
+                            ["left", "right"][h],
+                            (frame.t_ns - first) as f64 * 1e-9,
+                            spots[0],
+                            spots[1],
+                            u.points,
+                            u.sightings,
+                            u.in_view[0],
+                            u.in_view[1],
+                            u.rms,
+                            u8::from(u.strong),
+                            u8::from(u.alone),
+                            u.heading_off.to_degrees(),
+                            u.tilt[0].to_degrees(),
+                            u.tilt[1].to_degrees(),
+                            (u.position[0].powi(2) + u.position[1].powi(2) + u.position[2].powi(2))
+                                .sqrt(),
+                            u.position[0],
+                            u.position[1],
+                            u.position[2],
+                            u.lost,
+                            u8::from(u.settled),
+                            u.moved.unwrap_or(-1.0),
+                            u8::from(fixes[1 - h].is_some())
+                        ),
+                        None => println!(
+                            "why {} {:.3} spots {} {} best 0",
+                            ["left", "right"][h],
+                            (frame.t_ns - first) as f64 * 1e-9,
+                            spots[0],
+                            spots[1]
+                        ),
+                    }
+                }
+            }
+        }
+        if !all && window.is_some_and(|(a, b)| frame.t_ns < a || frame.t_ns > b) {
+            continue;
+        }
+        exposures += 1;
+        // `--lost`: at each exposure a hand was not found in, the spots of each camera that
+        // the other hand's fix did not use (the lost hand's lights, when there are several).
+        if lost_list {
+            for h in 0..2 {
+                if fixes[h].is_some() {
+                    continue;
+                }
+                let views = [&frame.left, &frame.right, &frame.top[0], &frame.top[1]];
+                let used: &[(usize, usize, [f64; 2])] = if fixes[1 - h].is_some() {
+                    tracker.sightings(1 - h)
+                } else {
+                    &[]
+                };
+                let free: Vec<usize> = views
+                    .iter()
+                    .enumerate()
+                    .map(|(v, spots)| {
+                        spots
+                            .iter()
+                            .filter(|s| {
+                                !used.iter().any(|(view, _, at)| {
+                                    *view == v
+                                        && (at[0] - scale * f64::from(s.x))
+                                            .hypot(at[1] - scale * f64::from(s.y))
+                                            < 3.0
+                                })
+                            })
+                            .count()
+                    })
+                    .collect();
+                println!(
+                    "lost {} {:.3} free {} {} {} {} all {} {} {} {} other {} orientation {} why {:?}",
+                    ["left", "right"][h],
+                    (frame.t_ns - first) as f64 * 1e-9,
+                    free[0],
+                    free[1],
+                    free[2],
+                    free[3],
+                    views[0].len(),
+                    views[1].len(),
+                    views[2].len(),
+                    views[3].len(),
+                    u8::from(fixes[1 - h].is_some()),
+                    u8::from(frame.hands[h].is_some()),
+                    tracker.why()[h]
+                );
+            }
+        }
+        for h in 0..2 {
+            with_orientation[h] += u64::from(frame.hands[h].is_some());
+            let was_live = live[h].contains(&frame.counter);
+            live_found[h] += u64::from(was_live);
+            if let Some(fix) = fixes[h] {
+                if let (Some(out), Some(q), Some(head)) =
+                    (sightings_out.as_mut(), frame.hands[h], frame.head)
+                {
+                    use halliday_core::tracking::stereo::{
+                        PSVR2_BOTTOM, from_quat, from_rotation_vector, mul, turn_y,
+                    };
+                    use std::io::Write;
+                    let lean =
+                        from_rotation_vector([f64::from(fix.tilt[0]), 0.0, f64::from(fix.tilt[1])]);
+                    let r = mul(
+                        &mul(
+                            &mul(&PSVR2_BOTTOM.camera_from_world(head), &lean),
+                            &turn_y(f64::from(fix.heading)),
+                        ),
+                        &from_quat(q),
+                    );
+                    write!(out, "{h} {} {:.3}", frame.t_ns, fix.rms)?;
+                    for row in r {
+                        write!(out, " {:.6} {:.6} {:.6}", row[0], row[1], row[2])?;
+                    }
+                    write!(
+                        out,
+                        " {:.5} {:.5} {:.5}",
+                        fix.position[0], fix.position[1], fix.position[2]
+                    )?;
+                    for (view, led, at) in tracker.sightings(h) {
+                        write!(out, " {view},{led},{:.2},{:.2}", at[0], at[1])?;
+                    }
+                    writeln!(out)?;
+                }
+                if gravity && let Some(q) = frame.hands[h] {
+                    let v = &rests[h];
+                    let i = v.partition_point(|r| r.0 < frame.t_ns);
+                    let near = |from: i64, to: i64| {
+                        let mut any = false;
+                        let all = v
+                            .iter()
+                            .skip(i.saturating_sub(20))
+                            .take(40)
+                            .filter(|r| {
+                                let d = r.0 as i64 - frame.t_ns as i64;
+                                d >= from && d <= to
+                            })
+                            .all(|r| {
+                                any = true;
+                                r.2
+                            });
+                        any && all
+                    };
+                    if i < v.len() && near(-40_000_000, 60_000_000) {
+                        use halliday_core::math::Quat;
+                        let up = v[i].1;
+                        let off = |q: Quat| {
+                            let w = q.rotate(up);
+                            w[1].clamp(-1.0, 1.0).acos().to_degrees()
+                        };
+                        let whole = Quat::from_rotation_vector([fix.tilt[0], 0.0, fix.tilt[1]])
+                            * Quat::from_axis_angle([0.0, 1.0, 0.0], fix.heading);
+                        ups[h].push((off(q), off(whole * q), !near(-250_000_000, -120_000_000)));
+                    }
+                }
+                leans[h].push(
+                    f64::from(fix.tilt[0])
+                        .hypot(f64::from(fix.tilt[1]))
+                        .to_degrees(),
+                );
+                lean_sum[h][0] += f64::from(fix.tilt[0]).to_degrees();
+                lean_sum[h][1] += f64::from(fix.tilt[1]).to_degrees();
+                found[h] += 1;
+                both[h] += u64::from(was_live);
+                if let Some(t) = last[h] {
+                    let gap = (frame.t_ns - t) as f64 * 1e-6;
+                    if gap > 25.0 {
+                        losses[h].push(gap);
+                    }
+                }
+                last[h] = Some(frame.t_ns);
+                if list {
+                    println!(
+                        "{} {:8.3} {:+.3} {:+.3} {:+.3} heading {:+6.1} {:2} {:.2}{}",
+                        ["left", "right"][h],
+                        (frame.t_ns - first) as f64 * 1e-9,
+                        fix.position[0],
+                        fix.position[1],
+                        fix.position[2],
+                        fix.heading.to_degrees(),
+                        fix.sightings,
+                        fix.rms,
+                        if was_live { "" } else { "  (not live)" }
+                    );
+                }
+            }
+        }
+    }
+    println!(
+        "{exposures} exposures{}, fisheyes {fisheyes}, four cameras {four}{}, orientation lag {lag} ms",
+        if all { "" } else { " in play" },
+        if modes_seen.len() > 1 {
+            " at first (the capture changes camera mode: each exposure is fitted by its own picture's size)"
+        } else {
+            ""
+        }
+    );
+    for h in 0..2 {
+        let pct = |n: u64| 100.0 * n as f64 / exposures.max(1) as f64;
+        let total: f64 = losses[h].iter().sum();
+        let bins = [25.0, 60.0, 150.0, 400.0, 1000.0, f64::MAX];
+        let hist: Vec<String> = bins
+            .windows(2)
+            .map(|w| {
+                let n = losses[h]
+                    .iter()
+                    .filter(|g| **g >= w[0] && **g < w[1])
+                    .count();
+                format!("{n}")
+            })
+            .collect();
+        println!(
+            "{:5}: found {:5.1} % (live {:5.1} %, both {:5.1} %), orientation {:5.1} %; {} losses, {:.1} s lost; by length 25/60/150/400/1000+ ms: {}",
+            ["left", "right"][h],
+            pct(found[h]),
+            pct(live_found[h]),
+            pct(both[h]),
+            pct(with_orientation[h]),
+            losses[h].len(),
+            total / 1000.0,
+            hist.join(" ")
+        );
+    }
+    for h in 0..2 {
+        leans[h].sort_by(f64::total_cmp);
+        let at = |q: f64| {
+            leans[h]
+                .get((leans[h].len() as f64 * q) as usize)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let n = leans[h].len().max(1) as f64;
+        println!(
+            "{:5}: lean {:.1} / {:.1} / {:.1} degrees (median, 9 in 10, 99 in 100); on average {:+.1} about x and {:+.1} about z",
+            ["left", "right"][h],
+            at(0.5),
+            at(0.9),
+            at(0.99),
+            lean_sum[h][0] / n,
+            lean_sum[h][1] / n
+        );
+    }
+    if gravity {
+        for h in 0..2 {
+            for (name, only) in [("paused", false), ("only just paused", true)] {
+                let mut own: Vec<f32> = ups[h]
+                    .iter()
+                    .filter(|u| !only || u.2)
+                    .map(|u| u.0)
+                    .collect();
+                let mut seen: Vec<f32> = ups[h]
+                    .iter()
+                    .filter(|u| !only || u.2)
+                    .map(|u| u.1)
+                    .collect();
+                if own.is_empty() {
+                    continue;
+                }
+                own.sort_by(f32::total_cmp);
+                seen.sort_by(f32::total_cmp);
+                let at = |v: &[f32], q: f32| v[((v.len() - 1) as f32 * q) as usize];
+                println!(
+                    "{:5}, {name}: {} fixes; up is off by {:.1} / {:.1} / {:.1} degrees by the controller's own orientation, {:.1} / {:.1} / {:.1} with the cameras' correction (median, 9 in 10, 99 in 100)",
+                    ["left", "right"][h],
+                    own.len(),
+                    at(&own, 0.5),
+                    at(&own, 0.9),
+                    at(&own, 0.99),
+                    at(&seen, 0.5),
+                    at(&seen, 0.9),
+                    at(&seen, 0.99)
+                );
+            }
+        }
+    }
+    let d = tracker.diagnostics();
+    println!(
+        "pair: {} exposures, {} disjoint, {} conflicting, {} ambiguous, temporal rejections {} / {}",
+        d.exposures,
+        d.disjoint_fast_path,
+        d.conflicting_exposures,
+        d.ambiguous_exposures,
+        d.temporal_rejections[0],
+        d.temporal_rejections[1]
+    );
+    for (i, name) in ["a hand lost", "both found"].iter().enumerate() {
+        let v = &mut solve_ms[i];
+        if v.is_empty() {
+            continue;
+        }
+        v.sort_by(f64::total_cmp);
+        let at = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
+        println!(
+            "solve, {name}: {} exposures, {:.2} / {:.2} / {:.2} ms (median, 9 in 10, 99 in 100), longest {:.1}; over an exposure's 16.7 ms: {:.1} %",
+            v.len(),
+            at(0.5),
+            at(0.9),
+            at(0.99),
+            at(1.0),
+            100.0 * v.iter().filter(|&&x| x > 16.7).count() as f64 / v.len() as f64
+        );
+    }
+    Ok(())
+}
+
+/// A capture's place filter run again: the reports' accelerometer and the fixes as they
+/// arrived, a place asked for each pose's moment as the app asked, against where the cameras
+/// then saw the hand. The benchmark for what a game is told between and ahead of the fixes.
+/// `--no-lean`: the accelerometer turned into the room by the cameras' heading alone, not their
+/// lean too (as before 2026-12-08). `--tune KEY=VALUE,...`: the filter's numbers (`PlaceTuning`'s fields).
+/// `adapter [-s SECONDS] [--pair] [--firmware DIR] [--keys FILE] [--forget]`: the Sense
+/// controllers on a USB Bluetooth adapter of Halliday's own. Brings the adapter up, connects
+/// the controllers paired with it (PS pressed) or, with `--pair`, one in pairing mode, and
+/// prints each controller's reports a second and the gaps between them.
+/// How well a spot's middle is found, from mode 4's saved pictures alone
+/// (`HALLIDAY_CAMERA_PICTURES`): the two bottom cameras see the same LED on the same row of
+/// their rectified pair, so the difference between a pair's rows is the two middles' error
+/// (and the lens model's, which is the same for every way of finding a middle).
+fn spot_middles(folder: &str) -> Result<(), Error> {
+    use halliday_core::tracking::blobs::{self, Blob, BlobOptions};
+    use halliday_core::tracking::stereo::{
+        MODE4_SCALE, PSVR2_BOTTOM, PSVR2_BOTTOM_FISHEYE, apply, transpose,
+    };
+    let ways: [(&str, u8, u8); 5] = [
+        ("as before", 0, 0),
+        ("fringe 1, floor 8", 1, 8),
+        ("fringe 1, floor 24", 1, 24),
+        ("fringe 2, floor 8", 2, 8),
+        ("fringe 2, floor 24", 2, 24),
+    ];
+    let row_and_column = |view: usize, s: &Blob| -> [f64; 2] {
+        let camera = &PSVR2_BOTTOM_FISHEYE[view];
+        let ray = camera.ray(f64::from(s.x * MODE4_SCALE), f64::from(s.y * MODE4_SCALE));
+        let p = apply(&transpose(&camera.rotation), ray);
+        [
+            PSVR2_BOTTOM.focal * p[1] / p[2],
+            PSVR2_BOTTOM.focal * p[0] / p[2],
+        ]
+    };
+    // Row differences by way, then by the spots' size: 1 to 3 pixels, 4 to 8, more.
+    let mut off: [[Vec<f64>; 3]; 5] = Default::default();
+    let mut pictures = 0;
+    let mut names: Vec<_> = std::fs::read_dir(folder)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with("-4.pgm"))
+        .collect();
+    names.sort();
+    for name in names {
+        let file = std::fs::read(&name)?;
+        let mut parts = file.splitn(4, |b| *b == b'\n');
+        let (Some(_), Some(size), Some(_), Some(pixels)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let size: Vec<usize> = String::from_utf8_lossy(size)
+            .split_whitespace()
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        let [w, h] = size[..] else { continue };
+        if pixels.len() < w * h {
+            continue;
+        }
+        pictures += 1;
+        // The last columns are padding, not picture.
+        let across = w - 4;
+        let found: Vec<[Vec<Blob>; 2]> = ways
+            .iter()
+            .map(|&(_, halo, halo_floor)| {
+                let options = BlobOptions {
+                    min_area: 1,
+                    halo,
+                    halo_floor,
+                    ..Default::default()
+                };
+                [
+                    blobs::find(pixels, w, (0, 0, across, h / 2), options),
+                    blobs::find(pixels, w, (0, h / 2, across, h), options),
+                ]
+            })
+            .collect();
+        // Pairs by the middles as before: one spot each side, alone on its row.
+        let before: [Vec<[f64; 2]>; 2] =
+            std::array::from_fn(|v| found[0][v].iter().map(|s| row_and_column(v, s)).collect());
+        for (i, l) in before[0].iter().enumerate() {
+            let fits =
+                |r: &[f64; 2]| (l[0] - r[0]).abs() < 3.0 && (15.0..320.0).contains(&(l[1] - r[1]));
+            let mut matches = before[1].iter().enumerate().filter(|(_, r)| fits(r));
+            let (Some((j, _)), None) = (matches.next(), matches.next()) else {
+                continue;
+            };
+            if before[0]
+                .iter()
+                .filter(|o| (o[0] - l[0]).abs() < 6.0)
+                .count()
+                > 1
+            {
+                continue;
+            }
+            let (a, b) = (&found[0][0][i], &found[0][1][j]);
+            if a.area > 60 || b.area > 60 || !(0.33..3.0).contains(&(a.area as f32 / b.area as f32))
+            {
+                continue;
+            }
+            let bin = match a.area.min(b.area) {
+                0..=3 => 0,
+                4..=8 => 1,
+                _ => 2,
+            };
+            for (way, spots) in found.iter().enumerate() {
+                if let (Some(a), Some(b)) = (spots[0].get(i), spots[1].get(j)) {
+                    off[way][bin].push(row_and_column(0, a)[0] - row_and_column(1, b)[0]);
+                }
+            }
+        }
+    }
+    println!(
+        "{pictures} pictures; a pair's rows apart, rectified pixels (spread about the middle: half of pairs within, 9 in 10 within)"
+    );
+    println!(
+        "{:22} {:>24} {:>24} {:>24}",
+        "", "1 to 3 px spots", "4 to 8 px", "9 to 60 px"
+    );
+    for (way, (name, ..)) in ways.iter().enumerate() {
+        print!("{name:22}");
+        for v in &mut off[way] {
+            if v.is_empty() {
+                print!(" {:>24}", "none");
+                continue;
+            }
+            v.sort_by(f64::total_cmp);
+            let middle = v[v.len() / 2];
+            let mut spread: Vec<f64> = v.iter().map(|d| (d - middle).abs()).collect();
+            spread.sort_by(f64::total_cmp);
+            print!(
+                " {:>24}",
+                format!(
+                    "{:.2} / {:.2} ({})",
+                    spread[spread.len() / 2],
+                    spread[spread.len() * 9 / 10],
+                    v.len()
+                )
+            );
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn adapter(args: &[String]) -> Result<(), Error> {
+    use halliday_core::adapter::host::{Hand, Note};
+    use halliday_core::adapter::usb::Adapter;
+    use std::sync::{Arc, Mutex};
+
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let seconds: f64 = value("-s").and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let pair = args.iter().any(|a| a == "--pair");
+    let keys =
+        std::path::PathBuf::from(value("--keys").unwrap_or_else(|| "adapter-keys.txt".into()));
+    let firmware = value("--firmware").map(std::path::PathBuf::from);
+    let read = |name: &str| {
+        firmware
+            .as_ref()
+            .and_then(|d| std::fs::read(d.join(name)).ok())
+    };
+
+    // `--watch`: what the app does about an adapter plugged in or pulled out while it runs:
+    // a look a second, the adapter taken when one Halliday drives appears and let go when
+    // it stops answering.
+    if args.iter().any(|a| a == "--watch") {
+        use halliday_core::adapter::usb::{Seen as Plugged, look};
+        let mut held: Option<Adapter> = None;
+        let start = std::time::Instant::now();
+        let mut before = None;
+        while start.elapsed().as_secs_f64() < seconds {
+            let plugged = look();
+            if held.as_ref().is_some_and(|a| !a.alive()) {
+                held = None;
+                println!("{:5.1} s  let go", start.elapsed().as_secs_f64());
+            }
+            if held.is_none() && matches!(plugged, Plugged::Known(..)) {
+                let t = start.elapsed().as_secs_f64();
+                match Adapter::open(
+                    Some(keys.clone()),
+                    read("rtl8761bu_fw.bin"),
+                    read("rtl8761bu_config.bin"),
+                    Box::new(move |note, _| match note {
+                        Note::Ready { .. } => println!("        ready"),
+                        Note::Failed(why) => println!("        failed: {why}"),
+                        _ => {}
+                    }),
+                ) {
+                    Ok(a) => {
+                        held = Some(a);
+                        println!("{t:5.1} s  taken");
+                    }
+                    Err(e) => println!("{t:5.1} s  could not be taken: {e}"),
+                }
+            }
+            let state = (plugged, held.is_some());
+            if before != Some(state) {
+                println!(
+                    "{:5.1} s  plugged in: {plugged:?}, driven: {}",
+                    start.elapsed().as_secs_f64(),
+                    held.is_some()
+                );
+                before = Some(state);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        return Ok(());
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        count: [u32; 2],
+        holes: [u32; 2],
+        longest: [i64; 2],
+        last: [i64; 2],
+        full: [u32; 2],
+        notes: Vec<Note>,
+    }
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let sink = seen.clone();
+    let adapter = Adapter::open(
+        Some(keys),
+        read("rtl8761bu_fw.bin"),
+        read("rtl8761bu_config.bin"),
+        Box::new(move |note, now| {
+            let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
+            match note {
+                Note::Report { hand, bytes } => {
+                    let h = hand.index();
+                    if s.last[h] != 0 {
+                        let gap = now - s.last[h];
+                        s.longest[h] = s.longest[h].max(gap);
+                        if gap > 15_000_000 {
+                            s.holes[h] += 1;
+                        }
+                    }
+                    s.last[h] = now;
+                    s.count[h] += 1;
+                    if bytes.first() == Some(&0x31) {
+                        s.full[h] += 1;
+                    }
+                }
+                other => s.notes.push(other),
+            }
+        }),
+    )?;
+    if args.iter().any(|a| a == "--forget") {
+        for (address, name) in adapter.paired() {
+            println!("forgetting {name}");
+            adapter.forget(&address);
+        }
+    }
+    adapter.set_pairing(pair);
+    let start = std::time::Instant::now();
+    let mut line = 0;
+    let mut ending = false;
+    while !ending {
+        // One more turn after the adapter failed, for its last notes.
+        ending = start.elapsed().as_secs_f64() >= seconds || !adapter.alive();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let notes = std::mem::take(&mut seen.lock().unwrap_or_else(|e| e.into_inner()).notes);
+        for note in notes {
+            match note {
+                Note::Ready { firmware, .. } => println!(
+                    "adapter up{}; press PS on a paired controller{}",
+                    if firmware {
+                        ", its firmware loaded"
+                    } else {
+                        ""
+                    },
+                    if pair {
+                        ", or put one in pairing mode"
+                    } else {
+                        " (--pair for a new one)"
+                    }
+                ),
+                Note::Connected { hand, .. } => {
+                    println!("{hand:?} connected");
+                    // Reading the calibration switches a controller to its full reports.
+                    adapter.get_feature(hand, 0x05, 64);
+                }
+                Note::Disconnected { hand } => println!("{hand:?} disconnected"),
+                Note::Feature { hand, bytes } => println!(
+                    "{hand:?}: feature report {:#04x}, {} bytes",
+                    bytes[0],
+                    bytes.len()
+                ),
+                Note::Pairing { .. } => println!("a controller in pairing mode: pairing it"),
+                Note::KeysChanged => println!("the paired controllers were saved"),
+                Note::Failed(why) => println!("the adapter failed: {why}"),
+                Note::Log(text) => println!("  {text}"),
+                Note::Report { .. } => {}
+            }
+        }
+        let second = start.elapsed().as_secs();
+        if second > line {
+            line = second;
+            let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+            let mut parts = Vec::new();
+            for hand in [Hand::Left, Hand::Right] {
+                let h = hand.index();
+                if s.count[h] > 0 {
+                    parts.push(format!(
+                        "{hand:?} {:4}/s ({} full), {:2} holes over 15 ms, longest gap {:5.1} ms",
+                        s.count[h],
+                        s.full[h],
+                        s.holes[h],
+                        s.longest[h] as f64 / 1e6
+                    ));
+                }
+                (s.count[h], s.holes[h], s.longest[h], s.full[h]) = (0, 0, 0, 0);
+            }
+            if !parts.is_empty() {
+                println!("{:3}  {}", second, parts.join("   "));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn hands_place(path: &str, args: &[String]) -> Result<(), Error> {
+    use halliday_core::math::Quat;
+    use halliday_core::tracking::place::{PlaceFilter, PlaceTuning};
+    use std::collections::BTreeMap;
+    let text = std::fs::read_to_string(path)?;
+    let with_lean = !args.iter().any(|a| a == "--no-lean");
+    let mut tuning = PlaceTuning::CONTROLLER;
+    if let Some(i) = args.iter().position(|a| a == "--tune") {
+        for pair in args
+            .get(i + 1)
+            .ok_or("--tune needs KEY=VALUE,...")?
+            .split(',')
+        {
+            let (key, value) = pair.split_once('=').ok_or("--tune needs KEY=VALUE")?;
+            let value: f64 = value.parse()?;
+            match key {
+                "accel_noise" => tuning.accel_noise = value,
+                "accel_moving" => tuning.accel_noise_moving = value,
+                "bias_walk" => tuning.bias_walk = value,
+                "fix_noise" => tuning.fix_noise = value,
+                "coast" => tuning.coast = value,
+                "coast_fade" => tuning.coast_fade = value,
+                "unseen" => tuning.unseen = value,
+                "jump" => tuning.jump = value,
+                "glide_from" => tuning.glide_from = value,
+                "glide" => tuning.glide = value,
+                "past_newest" => tuning.past_newest = value,
+                _ => return Err(format!("no such number: {key}").into()),
+            }
+        }
+    }
+    let numbers = |s: &str| -> Vec<f32> { s.split(',').filter_map(|v| v.parse().ok()).collect() };
+    // Each controller's orientation as the app had it, by when the report it was of arrived
+    // (the app writes that as now less the report's age: right to a tenth of a millisecond).
+    let mut known: [BTreeMap<i64, Quat>; 2] = Default::default();
+    // Every fix's place in the room by its exposure, for the truth.
+    let mut seen: [Vec<(i64, [f32; 3])>; 2] = Default::default();
+    for line in text.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t.first().copied() {
+            Some("frame") => {
+                for (h, name) in ["left", "right"].iter().enumerate() {
+                    let field = |n: &str| {
+                        let i = t.iter().position(|x| *x == n)?;
+                        t.get(i + 1).copied()
+                    };
+                    if let (Some(q), Some(at)) = (
+                        field(name).map(numbers),
+                        field(&format!("{name}-at")).and_then(|v| v.parse::<i64>().ok()),
+                    ) && let [x, y, z, w] = q[..]
+                    {
+                        known[h].insert(at, Quat { w, x, y, z }.normalized());
+                    }
+                }
+            }
+            Some("fix") if t.len() > 5 => {
+                let h = usize::from(t[1] == "right");
+                if let (Ok(at), [x, y, z]) = (t[2].parse::<i64>(), &numbers(t[5])[..]) {
+                    seen[h].push((at, [*x, *y, *z]));
+                }
+            }
+            _ => {}
+        }
+    }
+    for v in &mut seen {
+        v.sort_by_key(|f| f.0);
+    }
+    let truth = |h: usize, at: i64| -> Option<[f32; 3]> {
+        let v = &seen[h];
+        let j = v.partition_point(|f| f.0 < at);
+        if j == 0 || j >= v.len() || v[j].0 - v[j - 1].0 > 40_000_000 {
+            return None;
+        }
+        let u = (at - v[j - 1].0) as f32 / (v[j].0 - v[j - 1].0) as f32;
+        Some(std::array::from_fn(|k| {
+            v[j - 1].1[k] + u * (v[j].1[k] - v[j - 1].1[k])
+        }))
+    };
+    struct Hand {
+        filter: PlaceFilter,
+        ticks: Option<u32>,
+        device_s: f64,
+        offset: Option<f64>,
+        orientation: Option<Quat>,
+        yaw: Option<f32>,
+        lean: [f32; 2],
+        fixed: Option<i64>,
+        matched: u64,
+        carried: u64,
+    }
+    let mut hands: [Hand; 2] = std::array::from_fn(|_| Hand {
+        filter: PlaceFilter::new(tuning),
+        ticks: None,
+        device_s: 0.0,
+        offset: None,
+        orientation: None,
+        yaw: None,
+        lean: [0.0; 2],
+        fixed: None,
+        matched: 0,
+        carried: 0,
+    });
+    // Errors, m: by how long before the pose's moment the newest fix's exposure was; the
+    // filter run again, then the pose the app gave.
+    const AGES: [f64; 7] = [0.0, 0.075, 0.09, 0.12, 0.25, 0.4, 0.6];
+    let mut errors: [[Vec<(f32, f32)>; 7]; 2] = Default::default();
+    let mut none = [0u64; 2];
+    // The last poses of a hand held still: the moment, the place run again, the place given.
+    type Told = (i64, [f32; 3], [f32; 3]);
+    let mut recent: [Vec<Told>; 2] = Default::default();
+    let mut still: [Vec<(f32, f32)>; 2] = Default::default();
+    for line in text.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        match t.first().copied() {
+            Some("report") if t.len() == 4 && t[3].len() >= 70 => {
+                let hand = &mut hands[usize::from(t[1] == "right")];
+                let Ok(arrived) = t[2].parse::<i64>() else {
+                    continue;
+                };
+                let byte = |i: usize| u8::from_str_radix(&t[3][2 * i..2 * i + 2], 16).unwrap_or(0);
+                let short = |i: usize| f32::from(i16::from_le_bytes([byte(i), byte(i + 1)]));
+                let gyro =
+                    [short(17), short(19), short(21)].map(|v| v * 540f32.to_radians() / 4420.0);
+                let accel = [short(23), short(25), short(27)].map(|v| v * 9.806_65 / 4080.0);
+                let ticks = u32::from_le_bytes([byte(29), byte(30), byte(31), byte(32)]);
+                let dt = hand
+                    .ticks
+                    .map_or(0.0, |last| f64::from(ticks.wrapping_sub(last)) / 3e6);
+                hand.ticks = Some(ticks);
+                if dt > 0.25 {
+                    hand.offset = None;
+                    hand.filter.reset();
+                    hand.orientation = None;
+                }
+                hand.device_s += dt;
+                let offset = arrived as f64 * 1e-9 - hand.device_s;
+                let kept = hand
+                    .offset
+                    .map_or(offset, |o| (o + 0.0002 * dt).min(offset));
+                hand.offset = Some(kept);
+                let at = hand.device_s + kept;
+                // The orientation the app had for this report where the capture holds it (the
+                // frame lines name the report by its moment), else carried on by the gyro.
+                let h = usize::from(t[1] == "right");
+                let held = known[h]
+                    .range(arrived - 200_000..=arrived + 200_000)
+                    .min_by_key(|(k, _)| (**k - arrived).abs())
+                    .map(|(_, q)| q);
+                hand.orientation = match (held, hand.orientation) {
+                    (Some(q), _) => {
+                        hand.matched += 1;
+                        Some(*q)
+                    }
+                    (None, Some(q)) => {
+                        hand.carried += 1;
+                        Some(
+                            (q * Quat::from_rotation_vector(gyro.map(|v| v * dt as f32)))
+                                .normalized(),
+                        )
+                    }
+                    (None, None) => None,
+                };
+                if let (Some(q), Some(yaw)) = (hand.orientation, hand.yaw) {
+                    let lean = if with_lean { hand.lean } else { [0.0; 2] };
+                    hand.filter.sample(
+                        at,
+                        halliday_core::sense::room_acceleration(q, yaw, lean, accel),
+                    );
+                }
+            }
+            Some("fix") if t.len() >= 10 => {
+                let hand = &mut hands[usize::from(t[1] == "right")];
+                let (Ok(at), &[x, y, z]) = (t[2].parse::<i64>(), &numbers(t[5])[..]) else {
+                    continue;
+                };
+                hand.filter.fix(at as f64 * 1e-9, [x, y, z]);
+                hand.fixed = Some(at);
+                let (Ok(heading), &[tx, tz], Ok(sightings)) =
+                    (t[6].parse::<f32>(), &numbers(t[7])[..], t[8].parse::<u32>())
+                else {
+                    continue;
+                };
+                if sightings >= 8 {
+                    // Eased as the app eases them: whole once 1.5 degrees off.
+                    let weight =
+                        |off: f32, ease: f32| (off.abs() / 1.5f32.to_radians()).clamp(ease, 1.0);
+                    hand.yaw = Some(match hand.yaw {
+                        Some(before) => {
+                            let step = (heading - before).sin().atan2((heading - before).cos());
+                            before + step * weight(step, 0.2)
+                        }
+                        None => heading,
+                    });
+                    let off = (tx - hand.lean[0]).hypot(tz - hand.lean[1]);
+                    let part = weight(off, 0.3);
+                    hand.lean = [
+                        hand.lean[0] + (tx - hand.lean[0]) * part,
+                        hand.lean[1] + (tz - hand.lean[1]) * part,
+                    ];
+                }
+            }
+            Some("pose") if t.len() > 6 => {
+                let h = usize::from(t[1] == "right");
+                let (Ok(target), &[x, y, z]) = (t[3].parse::<i64>(), &numbers(t[4])[..]) else {
+                    continue;
+                };
+                let (Some(fixed), Some(real)) = (hands[h].fixed, truth(h, target)) else {
+                    continue;
+                };
+                let age = (target - fixed) as f64 * 1e-9;
+                let Some(bin) = AGES.iter().rposition(|a| age >= *a) else {
+                    continue;
+                };
+                let off = |p: [f32; 3]| {
+                    ((p[0] - real[0]).powi(2) + (p[1] - real[1]).powi(2) + (p[2] - real[2]).powi(2))
+                        .sqrt()
+                };
+                match hands[h].filter.place(target as f64 * 1e-9) {
+                    Some((p, _)) => {
+                        errors[h][bin].push((off(p), off([x, y, z])));
+                        // A hand held still: how far a pose strays from the line through
+                        // the poses either side of it (what a player sees as a tremble).
+                        let slow = truth(h, target + 30_000_000).is_some_and(|later| {
+                            (0..3)
+                                .map(|k| (later[k] - real[k]).powi(2))
+                                .sum::<f32>()
+                                .sqrt()
+                                < 0.003
+                        });
+                        let run = &mut recent[h];
+                        if !slow || run.last().is_some_and(|l| target - l.0 > 20_000_000) {
+                            run.clear();
+                        }
+                        run.push((target, p, [x, y, z]));
+                        if let [a, b, c] = run[run.len().saturating_sub(3)..] {
+                            let bend = |k: usize| {
+                                let (a, b, c) = if k == 0 {
+                                    (a.1, b.1, c.1)
+                                } else {
+                                    (a.2, b.2, c.2)
+                                };
+                                (0..3)
+                                    .map(|i| (a[i] - 2.0 * b[i] + c[i]).powi(2))
+                                    .sum::<f32>()
+                                    .sqrt()
+                                    * 10.0
+                            };
+                            still[h].push((bend(0), bend(1)));
+                        }
+                    }
+                    None => none[h] += 1,
+                }
+            }
+            _ => {}
+        }
+    }
+    for h in 0..2 {
+        println!(
+            "{}: orientation from the capture for {} reports, carried by the gyro for {}; no place for {} poses",
+            ["left", "right"][h],
+            hands[h].matched,
+            hands[h].carried,
+            none[h]
+        );
+        let mut all: Vec<(f32, f32)> = Vec::new();
+        for (bin, v) in errors[h].iter().enumerate() {
+            all.extend(v.iter().filter(|_| bin < 4));
+            let name = format!(
+                "fix {:.0} to {} ms before",
+                AGES[bin] * 1e3,
+                AGES.get(bin + 1)
+                    .map_or("more".into(), |a| format!("{:.0}", a * 1e3))
+            );
+            place_errors(&name, v);
+        }
+        place_errors("all with a fix under 250 ms before", &all);
+        place_errors("held still: a pose off its neighbours' line, mm", &still[h]);
+    }
+    Ok(())
+}
+
+fn place_errors(name: &str, v: &[(f32, f32)]) {
+    if v.len() < 20 {
+        return;
+    }
+    let at = |k: usize, q: f32| {
+        let mut e: Vec<f32> = v.iter().map(|x| if k == 0 { x.0 } else { x.1 }).collect();
+        e.sort_by(f32::total_cmp);
+        100.0 * e[((e.len() - 1) as f32 * q) as usize]
+    };
+    println!(
+        "   {name:36} {:6} poses: off by {:4.1} / {:4.1} / {:5.1} cm run again, {:4.1} / {:4.1} / {:5.1} as given (median, 9 in 10, 99 in 100)",
+        v.len(),
+        at(0, 0.5),
+        at(0, 0.9),
+        at(0, 0.99),
+        at(1, 0.5),
+        at(1, 0.9),
+        at(1, 0.99)
+    );
+}
+
 fn hands(path: &str, args: &[String]) -> Result<(), Error> {
     use halliday_core::sense::Hand;
     use halliday_core::tracking::hands::{HandTracker, calibrate, parse_dump};

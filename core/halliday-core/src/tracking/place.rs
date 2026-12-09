@@ -29,6 +29,10 @@ pub struct PlaceTuning {
     /// The accelerometer's noise as the model takes it, m/s² (it also stands for the error of
     /// the orientation that turns it into the room's frame: a degree is 0.17 m/s²).
     pub accel_noise: f64,
+    /// More of it for every m/s² the thing is accelerating by: the orientation's error turns
+    /// that much of the acceleration aside (a hand swung at 30 m/s² with its orientation 10°
+    /// out is pushed 5 m/s² the wrong way), which nothing does to a thing at rest.
+    pub accel_noise_moving: f64,
     /// How fast the accelerometer's bias is let wander, m/s² per √s.
     pub bias_walk: f64,
     /// A fix's noise, m.
@@ -60,6 +64,11 @@ impl PlaceTuning {
     /// millimeter; the fix's noise also covers its occasional wrong lock a few millimeters off.
     pub const CONTROLLER: PlaceTuning = PlaceTuning {
         accel_noise: 0.8,
+        // From four sessions of fast play replayed (`halliday-probe hands-place`), poses asked
+        // 95 ms past the newest fix: 0.2 took the median error from 2.0 to 2.9 cm down to 1.4
+        // to 2.2, and a hand held still trembles no more than before (a higher `accel_noise`
+        // did as much for the error and half as much again for the tremble).
+        accel_noise_moving: 0.2,
         bias_walk: 0.3,
         fix_noise: 0.002,
         coast: 0.25,
@@ -86,6 +95,7 @@ impl PlaceTuning {
     /// more (a lower `fix_noise`) gives a little less error and more shake.
     pub const HEAD: PlaceTuning = PlaceTuning {
         accel_noise: 1.5,
+        accel_noise_moving: 0.0,
         bias_walk: 0.03,
         fix_noise: 0.003,
         coast: 0.25,
@@ -128,7 +138,8 @@ impl Axis {
 
     /// Carried on `dt` seconds under the measured acceleration `a` (m/s², gravity taken off).
     /// `fade`: the share of the velocity kept (1 while fixes come).
-    fn carry(&mut self, a: f64, dt: f64, fade: f64, t: &PlaceTuning) {
+    /// `noise`: the acceleration's own, m/s².
+    fn carry(&mut self, a: f64, noise: f64, dt: f64, fade: f64, t: &PlaceTuning) {
         let acc = a - self.b;
         self.p += self.v * dt + 0.5 * acc * dt * dt;
         self.v = (self.v + acc * dt) * fade;
@@ -141,7 +152,7 @@ impl Axis {
         let n_pb = pb + dt * vb - h * bb;
         let n_vv = vv - 2.0 * dt * vb + dt * dt * bb;
         let n_vb = vb - dt * bb;
-        let q = t.accel_noise * t.accel_noise;
+        let q = noise * noise;
         self.c = [
             n_pp + q * h * h,
             n_pv + q * h * dt,
@@ -345,6 +356,8 @@ impl PlaceFilter {
                 } else {
                     1.0
                 };
+                let moving = acceleration.iter().map(|a| a * a).sum::<f64>().sqrt();
+                let noise = tuning.accel_noise + tuning.accel_noise_moving * moving;
                 for i in 0..3 {
                     // Past the coast the accelerometer is no longer trusted to push the place.
                     let a = if coasting > 0.0 {
@@ -352,7 +365,7 @@ impl PlaceFilter {
                     } else {
                         acceleration[i]
                     };
-                    axes[i].carry(a, dt, fade, tuning);
+                    axes[i].carry(a, noise, dt, fade, tuning);
                 }
                 t += dt;
             }
@@ -398,7 +411,19 @@ mod tests {
     /// the place asked for at each display frame (120 Hz, 12 ms ahead of "now"), in mm, for the
     /// filter and for what was done before it (the newest fix carried along its velocity).
     fn run(hidden: std::ops::Range<f64>) -> ((f64, f64), (f64, f64)) {
-        let mut filter = PlaceFilter::default();
+        run_with(hidden, PlaceTuning::CONTROLLER, 0.0, 0.012)
+    }
+
+    /// The same with the filter's numbers given, the accelerometer turned into the room by an
+    /// orientation up to `lean` radians out (about z, swaying with the swing, as a controller's
+    /// own "up" does while its hand moves), and the place asked `ahead` seconds past "now".
+    fn run_with(
+        hidden: std::ops::Range<f64>,
+        tuning: PlaceTuning,
+        lean: f64,
+        ahead: f64,
+    ) -> ((f64, f64), (f64, f64)) {
+        let mut filter = PlaceFilter::new(tuning);
         let mut seed = 7u64;
         let bias = [0.15, -0.1, 0.2];
         let (mut next_sample, mut next_fix, mut next_frame) = (0.0, 0.0, 1.0);
@@ -411,6 +436,15 @@ mod tests {
         while t < 6.0 {
             if t >= next_sample {
                 let (_, a) = swing(t);
+                // What the controller feels (gravity with it), turned by the error, gravity
+                // then taken off as if the orientation were right.
+                let (sin, cos) = (lean * (std::f64::consts::TAU * 1.2 * t).cos()).sin_cos();
+                let felt = [a[0], a[1] + 9.806_65, a[2]];
+                let a = [
+                    cos * felt[0] - sin * felt[1],
+                    sin * felt[0] + cos * felt[1] - 9.806_65,
+                    felt[2],
+                ];
                 filter.sample(
                     t,
                     [0, 1, 2].map(|i| (a[i] + bias[i] + 0.3 * noise(&mut seed)) as f32),
@@ -440,7 +474,7 @@ mod tests {
                 old = Some((of, z, velocity));
             }
             if t >= next_frame {
-                let seen = t + 0.012;
+                let seen = t + ahead;
                 let (truth, _) = swing(seen);
                 if let Some((p, _)) = filter.place(seen) {
                     let e = (0..3)
@@ -479,6 +513,68 @@ mod tests {
         );
         assert!(mean < 4.0, "mean {mean}");
         assert!(mean < old_mean / 3.0, "{mean} against {old_mean}");
+    }
+
+    #[test]
+    fn a_swing_felt_through_a_leaning_orientation_is_trusted_less_while_it_accelerates() {
+        // A controller's own "up" is out by 10 degrees and more while its hand swings: the
+        // push it measures is turned aside by that much. Asked as far ahead as a game asks
+        // (95 ms past the newest fix: 60 past now, the fixes 35 ms old).
+        let fixed = PlaceTuning {
+            accel_noise_moving: 0.0,
+            ..PlaceTuning::CONTROLLER
+        };
+        let ((before, _), _) = run_with(0.0..0.0, fixed, 0.2, 0.06);
+        let ((mean, _), _) = run_with(0.0..0.0, PlaceTuning::CONTROLLER, 0.2, 0.06);
+        println!("orientation 11 degrees out: {mean:.1} mm, {before:.1} with one noise for all");
+        assert!(mean < before * 0.85, "{mean} against {before}");
+        // With the orientation right nothing is lost by it.
+        let ((before, _), _) = run_with(0.0..0.0, fixed, 0.0, 0.06);
+        let ((mean, _), _) = run_with(0.0..0.0, PlaceTuning::CONTROLLER, 0.0, 0.06);
+        println!("orientation right: {mean:.1} mm, {before:.1} with one noise for all");
+        assert!(mean < before * 1.3, "{mean} against {before}");
+    }
+
+    #[test]
+    fn a_hand_at_rest_is_held_as_still_as_with_one_noise_for_all() {
+        // Fixes shake by half a millimeter; the place between two of them must not shake more
+        // because a moving hand's accelerometer is trusted less.
+        let shake = |tuning: PlaceTuning| {
+            let mut filter = PlaceFilter::new(tuning);
+            let mut seed = 11u64;
+            let (mut places, mut t) = (Vec::new(), 0.0);
+            while t < 4.0 {
+                filter.sample(t, [0, 1, 2].map(|_| (0.05 * noise(&mut seed)) as f32));
+                if (t * 250.0).round() as i64 % 4 == 0 {
+                    filter.fix(
+                        t - 0.032,
+                        [0.1, 1.2, -0.4].map(|p: f64| (p + 0.0005 * noise(&mut seed)) as f32),
+                    );
+                }
+                if t > 1.0 {
+                    places.push(filter.place(t + 0.06).expect("seen").0);
+                }
+                t += 0.004;
+            }
+            places
+                .windows(3)
+                .map(|w| {
+                    (0..3)
+                        .map(|i| f64::from(w[0][i] - 2.0 * w[1][i] + w[2][i]).powi(2))
+                        .sum::<f64>()
+                        .sqrt()
+                })
+                .sum::<f64>()
+                / places.len() as f64
+                * 1000.0
+        };
+        let fixed = shake(PlaceTuning {
+            accel_noise_moving: 0.0,
+            ..PlaceTuning::CONTROLLER
+        });
+        let now = shake(PlaceTuning::CONTROLLER);
+        println!("at rest: {now:.3} mm between poses, {fixed:.3} with one noise for all");
+        assert!(now < fixed * 1.1, "{now} against {fixed}");
     }
 
     #[test]

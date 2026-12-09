@@ -122,9 +122,9 @@ struct PSVR2: HeadsetAdapter {
         pitch: 0.269,
         fisheyes: [
             ([SIMD3(0.96214, 0.07084, 0.26317), SIMD3(0.00227, 0.96352, -0.26764), SIMD3(-0.27253, 0.25811, 0.92688)],
-             SIMD4(394.59, 493.88, 516.70, 0.04338), -0.01803),
-            ([SIMD3(0.96313, -0.07527, -0.25828), SIMD3(0.00323, 0.96323, -0.26867), SIMD3(0.26901, 0.25793, 0.92796)],
-             SIMD4(398.65, 509.23, 511.17, 0.02762), -0.01672),
+             SIMD4(388.84, 505.78, 507.20, 0.02302), -0.00827),
+            ([SIMD3(0.96721, -0.07732, -0.24190), SIMD3(0.01013, 0.96352, -0.26745), SIMD3(0.25376, 0.25623, 0.93271)],
+             SIMD4(389.08, 510.07, 501.20, 0.02183), -0.00743),
         ])
 
     let connectionHelp = "Check that Sony's PC adapter is plugged in and powered, its DisplayPort cable is in a USB-C port of the Mac, its USB cable in a USB 3 port, and the headset is on."

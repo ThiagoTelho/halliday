@@ -59,7 +59,16 @@ final class IndependentLensPresenter: @unchecked Sendable {
     }
     let mailbox = CompositorSceneMailbox<Scene, Offer>()
     let clock: LateDisplayClock
-    private let telemetry = CompositorPresentationTelemetry { s in
+    private let telemetry = CompositorPresentationTelemetry(gap: { gap in
+        // A refresh the display went without: the presents around it, the late one last
+        // (`[gap]`, at most 12 a 5 s). Look here first for a catch in the picture.
+        guard GapLog.shared.admit() else { return }
+        let f = { (v: Double) -> String in v.isNaN ? "?" : String(format: "%.1f", v) }
+        let steps = gap.steps.map { s in
+            "p\(s.pulse) s\(s.scene) +\(f(s.interval)): ask \(f(s.pulseToAsk)) drawable \(f(s.drawableWait)) encode \(f(s.encode)) queue \(f(s.gpuQueue)) gpu \(f(s.gpuWork)) shown \(f(s.commitToShown))"
+        }.joined(separator: " | ")
+        log("[gap] \(gap.lost) refresh\(gap.lost == 1 ? "" : "es") lost (ms; pulse, scene, since the present before: pulse to asking for a drawable, waiting for it, encoding, GPU queue, GPU work, commit to shown): \(steps)")
+    }) { s in
         log(String(format: "[presenter] epoch%llu %d actual presents: realImage%d generatedImage%d refreshGaps%d rejectedCallbacks%d; interval p50/p95/p99/max %.3f/%.3f/%.3f/%.3f ms; enqueue→present p95 %.3f ms; GPU queue/work p95 %.3f/%.3f ms; centre-target error p95 %.3f ms; drawable wait p95 %.3f ms; last pulse%llu scene%llu source%llu",
             s.epoch, s.frames, s.native, s.generated, s.refreshGaps, s.rejectedCallbacks,
             s.intervalP50Ms, s.intervalP95Ms, s.intervalP99Ms, s.intervalMaxMs, s.commitToPresentP95Ms,
@@ -143,7 +152,8 @@ final class IndependentLensPresenter: @unchecked Sendable {
         let committed = CACurrentMediaTime()
         let timing = CompositorPresentationTelemetry.Frame(epoch: epoch, pulse: work.request.pulse.id,
             scene: work.lease.scene, nativeSequence: work.scene.nativeSequence, generated: work.scene.generated,
-            targetNs: target, committedNs: Int64(committed * 1e9), drawableWaitNs: Int64((now - began) * 1e9))
+            targetNs: target, committedNs: Int64(committed * 1e9), drawableWaitNs: Int64((now - began) * 1e9),
+            pulseStartNs: work.request.pulse.startedNs, beganNs: Int64(began * 1e9))
         cb.addCompletedHandler { [self] cb in
             mailbox.finishRead(work.lease)
             if cb.status == .completed {
@@ -173,5 +183,19 @@ final class IndependentLensPresenter: @unchecked Sendable {
             cb.commit()
         }
         if submitted { work.request.submitted(CACurrentMediaTime() - now) }
+    }
+}
+
+/// At most 12 `[gap]` lines every 5 s.
+final class GapLog: @unchecked Sendable {
+    static let shared = GapLog()
+    private let lock = NSLock()
+    private var windowStart = 0.0, count = 0
+    func admit() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = CACurrentMediaTime()
+        if now - windowStart > 5 { windowStart = now; count = 0 }
+        count += 1
+        return count <= 12
     }
 }

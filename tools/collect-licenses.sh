@@ -59,6 +59,11 @@ cp "$(crate_dir libc)/LICENSE-APACHE" "$OUT/openxr-sys-LICENSE-APACHE.txt"
 # Sparkle, the updater the app always carries.
 cp reference/sparkle/LICENSE "$OUT/Sparkle-LICENSE.txt"
 
+# The Bluetooth adapter's firmware, when the bundle has it.
+if [ -f reference/adapter-firmware/rtl8761bu_fw.bin ]; then
+    cp reference/adapter-firmware/LICENCE.rtlwifi_firmware.txt "$OUT/Realtek-firmware-LICENCE.txt"
+fi
+
 # The Quest runtime, when the bundle has it.
 if [ -x build/quest/klepton-runner ]; then
     cp reference/klepton-moltenvr/LICENSE "$OUT/Klepton-LICENSE.txt"

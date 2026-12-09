@@ -39,7 +39,7 @@ private final class Recorder: @unchecked Sendable {
             if CommandLine.arguments.count > 2 {
                 try nativeEquivalence(path: CommandLine.arguments[2], alignment: loadedProfileAlignment(), requireBoth: true)
             }
-            print("PASS: serial off-main optical worker, latest-only pending frame, reset/close generations, asynchronous lifetime cleanup and exact synchronous C-ABI replay equivalence; no HID")
+            print("PASS: serial off-main optical worker, the newest two pending frames in order, reset/close generations, asynchronous lifetime cleanup and exact synchronous C-ABI replay equivalence; no HID")
         } catch { print("FAIL: \(error)"); exit(1) }
     }
     static func coalesces() throws {
@@ -55,8 +55,10 @@ private final class Recorder: @unchecked Sendable {
         }
         worker.submit(frame(1)); try wait(entered, "First solve did not start")
         for counter in 2...100 { worker.submit(frame(counter)) }
-        release.signal(); try wait(output, "First output missing"); try wait(output, "Latest output missing")
-        try require(recorder.lock.withLock { recorder.calls == [1, 100] && recorder.outputs.map { $0.frame.counter } == [1, 100] && !recorder.touchedMain }, "Worker queued stale exposures or used main thread")
+        release.signal(); try wait(output, "First output missing"); try wait(output, "Waiting output missing"); try wait(output, "Latest output missing")
+        // The newest two wait, in order (one that waited for a report, and the one after it);
+        // anything older is stale and goes.
+        try require(recorder.lock.withLock { recorder.calls == [1, 99, 100] && recorder.outputs.map { $0.frame.counter } == [1, 99, 100] && !recorder.touchedMain }, "Worker queued stale exposures, dropped the one before the newest, or used main thread")
         let value = recorder.lock.withLock { recorder.outputs.last! }
         try require(value.frame.exposureHostNs == 100_000_000 && value.frame.headPosition == [1, 2, 3] && value.frame.heightLift == 0.125 && value.fixes.map(\.index) == [0, 1], "Exposure/world context or hand order changed")
         try require(worker.isCurrent(value), "Fresh output rejected")
@@ -114,9 +116,10 @@ private final class Recorder: @unchecked Sendable {
         worker.submit(calibrated)
         var latest = frame(3); latest.fisheyeAlignment = calibrated.fisheyeAlignment
         worker.submit(latest)
-        release.signal(); try wait(output, "Calibrated generation output missing")
+        release.signal(); try wait(output, "Calibrated generation output missing"); try wait(output, "Second calibrated output missing")
         let value = recorder.lock.withLock { recorder.outputs.last! }
-        try require(recorder.lock.withLock { recorder.calls == [1, 3] && recorder.outputs.count == 1 && recorder.resets == 1 },
+        // Both exposures of the new geometry are solved, in order; the old one's result is dropped.
+        try require(recorder.lock.withLock { recorder.calls == [1, 2, 3] && recorder.outputs.map { $0.frame.counter } == [2, 3] && recorder.resets == 1 },
                     "Geometry change leaked an old result or did not reset solver history")
         try require(value.frame.fisheyeAlignment == calibrated.fisheyeAlignment && worker.isCurrent(value),
                     "Calibrated geometry did not accompany the exposure")
@@ -152,9 +155,9 @@ private final class Recorder: @unchecked Sendable {
         worker.submit(first);try wait(entered,"Tracked fixture did not begin")
         var next=frame(2);next.trackingGeneration=11;worker.submit(next)
         var newest=frame(3);newest.trackingGeneration=11;worker.submit(newest)
-        release.signal();try wait(output,"Replacement tracking generation did not solve")
+        release.signal();try wait(output,"Replacement tracking generation did not solve");try wait(output,"Its second exposure did not solve")
         let value=recorder.lock.withLock{recorder.outputs.last!}
-        try require(recorder.lock.withLock{recorder.calls==[1,3]&&recorder.outputs.count==1&&recorder.resets==1},
+        try require(recorder.lock.withLock{recorder.calls==[1,2,3]&&recorder.outputs.map{$0.frame.counter}==[2,3]&&recorder.resets==1},
                     "Tracking discontinuity leaked a completed old-world result or missed reset")
         var same=frame(4);same.trackingGeneration=11;worker.submit(same);try wait(output,"Same generation did not solve")
         worker.submit(frame(5));try wait(output,"Legacy untagged fallback did not solve")

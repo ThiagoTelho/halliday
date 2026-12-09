@@ -55,6 +55,14 @@ if let i = arguments.firstIndex(of: "--companion-controls-snapshot"), i + 1 < ar
     }
     exit(0)
 }
+if let i = arguments.firstIndex(of: "--companion-controllers-snapshot"), i + 1 < arguments.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        CompanionSnapshot.controllers(to: arguments[i + 1], state: i + 2 < arguments.count ? arguments[i + 2] : "ready")
+    }
+    exit(0)
+}
 if let i = arguments.firstIndex(of: "--native-openxr-ui-snapshot"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared
@@ -164,7 +172,8 @@ if let i = arguments.firstIndex(of: "--install-extension"), i + 1 < arguments.co
 if let i = arguments.firstIndex(of: "--sense-probe") {
     let leds = arguments.firstIndex(of: "--leds").flatMap { $0 + 1 < arguments.count ? UInt8(arguments[$0 + 1]) : nil }
     let cycle = arguments.firstIndex(of: "--led-cycle-ms").flatMap { $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil } ?? 1000.0 / 60
-    SenseControllers.probe(seconds: i + 1 < arguments.count ? Double(arguments[i + 1]) ?? 10 : 10, ledPhase: leds, ledCycle: cycle / 1000)
+    SenseControllers.probe(seconds: i + 1 < arguments.count ? Double(arguments[i + 1]) ?? 10 : 10, ledPhase: leds, ledCycle: cycle / 1000,
+                           polling: arguments.contains("--polling"))
     exit(0)
 }
 

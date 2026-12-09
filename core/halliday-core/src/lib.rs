@@ -4,6 +4,7 @@
 //! data, without a headset. The Swift app calls it through the C ABI in [`ffi`], declared in
 //! `include/halliday_core.h`.
 
+pub mod adapter;
 pub mod apk;
 pub mod bridge_haptics;
 pub mod ffi;

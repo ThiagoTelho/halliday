@@ -64,7 +64,9 @@ final class SenseControllers: @unchecked Sendable {
     /// One connected controller: the core's handle and the buffer macOS writes reports into.
     private final class Device: @unchecked Sendable {
         let hand: Hand
-        let device: IOHIDDevice
+        /// macOS's device, or nil for a controller on the adapter (`adapter`).
+        let device: IOHIDDevice?
+        let adapter: SenseAdapter?
         let core: OpaquePointer
         let generation: UInt64
         let bluetooth: Bool
@@ -80,10 +82,11 @@ final class SenseControllers: @unchecked Sendable {
         var pendingCamera: (counter: Int64, exposure: Int64, period: Double, offset: Int64)?
         var cameraQueued = false
 
-        init?(hand: Hand, device: IOHIDDevice, generation: UInt64, transport: String) {
+        init?(hand: Hand, device: IOHIDDevice?, generation: UInt64, transport: String, adapter: SenseAdapter? = nil) {
             guard let core = halliday_sense_open(UInt16(hand.productID)) else { return nil }
             self.hand = hand
             self.device = device
+            self.adapter = adapter
             self.core = core
             self.generation = generation
             bluetooth = transport.caseInsensitiveCompare("Bluetooth") == .orderedSame
@@ -94,11 +97,48 @@ final class SenseControllers: @unchecked Sendable {
             halliday_sense_close(core)
             buffer.deallocate()
         }
+
+        /// The three things Halliday sends a controller, by whichever link it is on.
+        func setOutput(_ report: [UInt8]) -> IOReturn {
+            if let device { return IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0x31, report, report.count) }
+            return adapter?.output(hand: hand.rawValue, report) == true ? kIOReturnSuccess : kIOReturnNotOpen
+        }
+
+        func setFeature(_ report: [UInt8]) -> IOReturn {
+            if let device { return IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, CFIndex(report[0]), report, report.count) }
+            return adapter?.setFeature(hand: hand.rawValue, report) == true ? kIOReturnSuccess : kIOReturnNotOpen
+        }
+
+        func getFeature(_ id: UInt8, into bytes: inout [UInt8], length: inout Int) -> IOReturn {
+            if let device {
+                return bytes.withUnsafeMutableBufferPointer {
+                    IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(id), $0.baseAddress!, &length)
+                }
+            }
+            guard let answer = adapter?.feature(hand: hand.rawValue, id: id, size: length) else { return kIOReturnTimeout }
+            length = min(answer.count, bytes.count)
+            bytes.replaceSubrange(0..<length, with: answer[0..<length])
+            return kIOReturnSuccess
+        }
     }
 
     private let lock = NSLock()
     private var devices: [Hand: Device] = [:]
     private var manager: IOHIDManager?
+    private var adapter: SenseAdapter?    // adapterQueue only
+    private var adapterReports = [0, 0]   // the adapter's thread; read loosely for the log
+    private var adapterFailures = 0       // adapterQueue only
+    private var adapterWasPresent = false // adapterQueue only
+    private var adapterSeenLast = -1      // adapterQueue only
+    private var adapterTimer: DispatchSourceTimer?
+    private var adapterSummaryValue = SenseAdapterSummary()   // lock
+    private var adapterPairingUntil: Date?                    // adapterQueue only
+    private var adapterTotals = [0, 0]                        // the adapter's thread; read loosely
+    private var adapterTotalsSeen = (counts: [0, 0], at: 0.0) // adapterQueue only
+    private var adapterRates = [0, 0]                         // lock
+    private let adapterQueue = DispatchQueue(label: "halliday.sense.adapter")
+    /// Off for a run with `--no-sense-adapter`: the controllers on the Mac's Bluetooth only.
+    private static let adapterAllowed = !CommandLine.arguments.contains("--no-sense-adapter")
     private var thread: Thread?
     private var runLoop: CFRunLoop?
     private var nextGeneration: UInt64 = 0
@@ -129,6 +169,7 @@ final class SenseControllers: @unchecked Sendable {
         t.qualityOfService = .userInteractive
         thread = t
         t.start()
+        watchAdapter()
     }
 
     func stop() {
@@ -138,6 +179,10 @@ final class SenseControllers: @unchecked Sendable {
         lock.unlock()
         if let loop { CFRunLoopStop(loop) }
         thread = nil
+        adapterTimer?.cancel(); adapterTimer = nil
+        // Waited for: at Halliday's quit the controllers on the adapter are told the link is
+        // over, so they switch off instead of searching for a host that is gone.
+        adapterQueue.sync { closeAdapter() }
     }
 
     /// Queues a vibration for the current Bluetooth connection. True means
@@ -198,6 +243,17 @@ final class SenseControllers: @unchecked Sendable {
         if !focused { stopAllVibration() }
     }
 
+    /// Whether a controller's turn between two reports follows the curve through three
+    /// (`Settings.senseMotionCompensation`), for the controllers connected and those to come.
+    func setMotionCompensation(_ on: Bool) {
+        lock.lock()
+        motionCompensation = on
+        let targets = Array(devices.values)
+        lock.unlock()
+        for target in targets { halliday_sense_set_reconstruction(target.core, on) }
+    }
+    private var motionCompensation = true
+
     func setLEDFeedbackEnabled(_ enabled: Bool) {
         lock.lock()
         guard ledFeedbackEnabled != enabled else { lock.unlock(); return }
@@ -255,7 +311,7 @@ final class SenseControllers: @unchecked Sendable {
         lock.unlock()
         guard allowed else { return }
         if purpose != "LED", !hapticIsFocused, report[5] != 0 { return }
-        let result = IOHIDDeviceSetReport(target.device, kIOHIDReportTypeOutput, 0x31, report, report.count)
+        let result = target.setOutput(report)
         if result != kIOReturnSuccess {
             log(String(format: "[sense] %@ %@ report failed (0x%08x)", target.hand.name, purpose, result))
             // Do not retain old effects on a failed link.
@@ -288,14 +344,16 @@ final class SenseControllers: @unchecked Sendable {
         }
     }
 
-    /// New exposure-driven entry point. The adapter supplies its existing calibrated
-    /// pulse-centre offset; this helper never estimates visibility from a missing hand.
-    func synchronizeLEDs(counter: Int64, exposureHostNs: Int64, periodNs: Double, centreOffsetNs: Int64,
+    /// New exposure-driven entry point. Each controller's pulse is placed by its own link's
+    /// offset (`SenseLink.ledOffsetMs`), or by the one asked for; this helper never estimates
+    /// visibility from a missing hand.
+    func synchronizeLEDs(counter: Int64, exposureHostNs: Int64, periodNs: Double, askedOffsetMs: Double?,
                          excluding: Set<Hand> = []) {
         lock.lock()
         let targets = acceptingOutput && ledFeedbackEnabled ? devices.values.filter { $0.bluetooth && !excluding.contains($0.hand) } : []
         for target in targets {
-            target.pendingCamera = (counter, exposureHostNs, periodNs, centreOffsetNs)
+            let link: SenseLink = target.adapter != nil ? .adapter : .mac
+            target.pendingCamera = (counter, exposureHostNs, periodNs, link.ledOffsetNs(asked: askedOffsetMs))
             guard !target.cameraQueued else { continue }
             target.cameraQueued = true
             outputQueue.async { [weak self, target] in
@@ -398,6 +456,12 @@ final class SenseControllers: @unchecked Sendable {
         if let core = core(hand) { halliday_sense_room_yaw(core, yaw) }
     }
 
+    /// The lean the cameras see on top of that heading (about the room's x and z): the
+    /// accelerometer is turned by it too.
+    func setRoomLean(_ hand: Hand, _ lean: SIMD3<Float>) {
+        if let core = core(hand) { halliday_sense_room_lean(core, lean.x, lean.z) }
+    }
+
     /// The cameras saw the controller at `position` (the room's frame) at host time `ns`.
     func placeFix(_ hand: Hand, ns: Int64, _ position: SIMD3<Float>) {
         guard let core = core(hand) else { return }
@@ -412,6 +476,7 @@ final class SenseControllers: @unchecked Sendable {
         guard let core = devices[hand]?.core else { return }
         halliday_sense_place_fix(core, 0, nil)
         halliday_sense_room_yaw(core, 0)
+        halliday_sense_room_lean(core, 0, 0)
     }
 
     /// Where the controller is at host time `ns`, and its velocity; nil when not seen lately.
@@ -517,6 +582,10 @@ final class SenseControllers: @unchecked Sendable {
         d.owner = self
         IOHIDDeviceRegisterInputReportCallback(device, d.buffer, Device.bufferSize, { context, _, _, _, _, report, length in
             let d = Unmanaged<Device>.fromOpaque(context!).takeUnretainedValue()
+            if HandCapture.shared.isOn {
+                HandCapture.shared.write(HandCaptureFormat.report(hand: d.hand.name, hostNs: hostTimeNs(),
+                    bytes: UnsafeBufferPointer(start: report, count: length)))
+            }
             if halliday_sense_report(d.core, report, length) { d.owner?.receiveOutputFeedback(d, report: report, length: length) }
         }, Unmanaged.passUnretained(d).toOpaque())
         lock.lock()
@@ -525,11 +594,214 @@ final class SenseControllers: @unchecked Sendable {
             self.hapticScheduler.connect(hand: hand.rawValue, generation: generation, bluetooth: d.bluetooth)
             self.scheduleOutputTimer()
         }
+        halliday_sense_set_reconstruction(d.core, motionCompensation)
         devices[hand] = d
         lock.unlock()
         log("[sense] \(hand.name) controller connected (\(transport)), IMU calibration pending")
         let job = CalibrationJob()
         calibrationQueue.async { [weak self, d] in self?.calibrate(d, job: job) }
+    }
+
+    // --- Controllers on the optional USB Bluetooth adapter (`SenseAdapter`) ---
+
+    /// Watches for the adapter, which may be plugged in or pulled out at any moment, and
+    /// takes its controllers beside macOS's own: a hand is whichever link connected it last.
+    /// Without an adapter nothing here does anything.
+    private func watchAdapter() {
+        let timer = DispatchSource.makeTimerSource(queue: adapterQueue)
+        timer.schedule(deadline: .now(), repeating: 2.0, leeway: .milliseconds(200))
+        timer.setEventHandler { [weak self] in self?.lookAtAdapter() }
+        adapterTimer = timer
+        timer.resume()
+    }
+
+    private func lookAtAdapter() {
+        dispatchPrecondition(condition: .onQueue(adapterQueue))
+        lock.lock(); let running = acceptingOutput; lock.unlock()
+        let looked = SenseAdapter.look()
+        let present = looked.seen == 1
+        // Said at every change, so a log tells an adapter macOS never showed from one Halliday
+        // saw and did not take.
+        if looked.seen != adapterSeenLast {
+            adapterSeenLast = looked.seen
+            log("[sense] adapter: USB shows " + ["no Bluetooth adapter", "an adapter Halliday drives", "a Bluetooth adapter Halliday can't drive"][min(2, max(0, looked.seen))])
+        }
+        if !present || !adapterWasPresent { adapterFailures = present ? adapterFailures : 0 }
+        adapterWasPresent = present
+        switch SenseAdapterWatch.next(allowed: running && Self.adapterAllowed, present: present, open: adapter != nil,
+                                      alive: adapter?.isAlive ?? false, failures: adapterFailures) {
+        case .nothing: break
+        case .open: openAdapter()
+        case .close: closeAdapter()
+        }
+        if let until = adapterPairingUntil, Date() >= until || adapter == nil {
+            adapterPairingUntil = nil
+            adapter?.setPairing(false)
+        }
+        // Each hand's reports a second, and what the companion shows.
+        let now = CFAbsoluteTimeGetCurrent(), counts = adapterTotals
+        let span = now - adapterTotalsSeen.at
+        let rates = span > 0.5 && span < 10 ? (0..<2).map { Int((Double(counts[$0] - adapterTotalsSeen.counts[$0]) / span).rounded()) } : [0, 0]
+        adapterTotalsSeen = (counts, now)
+        let paired = adapter?.paired ?? (false, false)
+        lock.lock()
+        adapterRates = rates
+        if adapter == nil {
+            // Recognized or not, said either way; switched off for this run, it is left unsaid.
+            adapterSummaryValue.state = SenseAdapterGuide.state(seen: Self.adapterAllowed ? looked.seen : 0, usb: looked.usb,
+                                                               driven: adapterSummaryValue.state)
+        }
+        adapterSummaryValue.usb = looked.usb
+        adapterSummaryValue.pairedLeft = paired.0
+        adapterSummaryValue.pairedRight = paired.1
+        adapterSummaryValue.pairing = adapterPairingUntil != nil
+        lock.unlock()
+    }
+
+    private func setAdapterState(_ state: SenseAdapterSummary.State) {
+        lock.lock(); adapterSummaryValue.state = state; lock.unlock()
+    }
+
+    /// The adapter as the companion shows it.
+    var adapterSummary: SenseAdapterSummary {
+        lock.lock(); defer { lock.unlock() }
+        return adapterSummaryValue
+    }
+
+    /// A hand's reports a second through the adapter (0 on the Mac's Bluetooth).
+    func adapterReportsPerSecond(_ hand: Hand) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return devices[hand]?.adapter != nil ? adapterRates[hand.rawValue] : 0
+    }
+
+    /// Looks for the adapter now (the companion's "Look again"), and tries again one that
+    /// failed to start: the look every two seconds gives up on it after three failures.
+    func lookForAdapterNow() {
+        adapterQueue.async { [weak self] in
+            guard let self else { return }
+            self.adapterFailures = 0
+            log("[sense] adapter: looked for, asked from the companion")
+            self.lookAtAdapter()
+        }
+    }
+
+    /// Forgets a hand's controller on the adapter: its pairing is removed and its link ended.
+    func forgetOnAdapter(_ hand: Hand) {
+        adapterQueue.async { [weak self] in
+            self?.adapter?.forget(hand: hand.rawValue)
+            self?.lookAtAdapter()
+        }
+    }
+
+    private func openAdapter() {
+        let a = SenseAdapter()
+        a.onConnected = { [weak self, weak a] hand in
+            guard let self, let a, let hand = Hand(rawValue: hand) else { return }
+            self.attachAdapter(hand, a)
+        }
+        a.onDisconnected = { [weak self] hand in
+            guard let self, let hand = Hand(rawValue: hand) else { return }
+            self.detachAdapter(hand)
+        }
+        a.onReport = { [weak self] hand, report, hostNs in
+            guard let self, let hand = Hand(rawValue: hand), let base = report.baseAddress else { return }
+            self.lock.lock(); let d = self.devices[hand]; self.lock.unlock()
+            guard let d, d.adapter != nil else { return }
+            self.adapterReports[hand.rawValue] += 1
+            self.adapterTotals[hand.rawValue] += 1
+            if HandCapture.shared.isOn {
+                HandCapture.shared.write(HandCaptureFormat.report(hand: hand.name, hostNs: hostNs, bytes: report))
+            }
+            if halliday_sense_report(d.core, base, report.count) {
+                self.receiveOutputFeedback(d, report: UnsafeMutablePointer(mutating: base), length: report.count)
+            }
+        }
+        a.onReady = { [weak self] firmware in
+            log("[sense] adapter: ready" + (firmware ? ", its firmware loaded" : ""))
+            self?.setAdapterState(.ready)
+        }
+        a.onFailed = { [weak self] why in
+            log("[sense] adapter: \(why)")
+            self?.setAdapterState(.failed(why))
+            self?.adapterQueue.async { self?.adapterFailures += 1; self?.closeAdapter() }
+        }
+        if a.open() {
+            adapter = a
+            lock.lock()
+            if adapterSummaryValue.state == .absent { adapterSummaryValue.state = .starting }
+            lock.unlock()
+            log("[sense] adapter: found, starting it")
+        } else {
+            adapterFailures += 1
+            setAdapterState(.failed("another program may be using it"))
+            log("[sense] adapter: found, but it could not be taken")
+        }
+    }
+
+    private func closeAdapter() {
+        dispatchPrecondition(condition: .onQueue(adapterQueue))
+        guard let a = adapter else { return }
+        adapter = nil
+        a.close()
+        for hand in Hand.allCases { detachAdapter(hand) }
+        log("[sense] adapter: let go")
+    }
+
+    /// Looks for controllers in pairing mode and pairs them with the adapter, for a minute
+    /// (or stops).
+    func setAdapterPairing(_ on: Bool) {
+        adapterQueue.async { [weak self] in
+            guard let self, let adapter = self.adapter else { return }
+            self.adapterPairingUntil = on ? Date().addingTimeInterval(SenseAdapterSummary.pairingSeconds) : nil
+            adapter.setPairing(on)
+            log("[sense] adapter: " + (on ? "looking for a controller in pairing mode" : "no longer looking for controllers"))
+            self.lookAtAdapter()
+        }
+    }
+
+    /// Which radio a hand's controller is on, nil when it isn't connected.
+    func link(_ hand: Hand) -> SenseLink? {
+        lock.lock(); defer { lock.unlock() }
+        return devices[hand].map { $0.adapter != nil ? .adapter : .mac }
+    }
+
+    /// Reports each hand got from the adapter since the last call (the bridge's thread counts).
+    func takeAdapterReports() -> [Int] {
+        let counts = adapterReports
+        adapterReports = [0, 0]
+        return counts
+    }
+
+    private func attachAdapter(_ hand: Hand, _ bridge: SenseAdapter) {
+        lock.lock(); nextGeneration &+= 1; let generation = nextGeneration; lock.unlock()
+        guard let d = Device(hand: hand, device: nil, generation: generation, transport: "Bluetooth", adapter: bridge) else { return }
+        d.owner = self
+        lock.lock()
+        outputQueue.async { [weak self] in
+            guard let self else { return }
+            self.hapticScheduler.connect(hand: hand.rawValue, generation: generation, bluetooth: true)
+            self.scheduleOutputTimer()
+        }
+        halliday_sense_set_reconstruction(d.core, motionCompensation)
+        devices[hand] = d
+        lock.unlock()
+        log("[sense] \(hand.name) controller connected (the adapter), IMU calibration pending")
+        let job = CalibrationJob()
+        calibrationQueue.async { [weak self, d] in self?.calibrate(d, job: job) }
+    }
+
+    private func detachAdapter(_ hand: Hand) {
+        lock.lock()
+        guard let d = devices[hand], d.adapter != nil else { lock.unlock(); return }
+        devices[hand] = nil
+        let generation = d.generation
+        outputQueue.async { [weak self] in
+            guard let self else { return }
+            self.hapticScheduler.disconnect(hand: hand.rawValue, generation: generation)
+            self.scheduleOutputTimer()
+        }
+        lock.unlock()
+        log("[sense] \(hand.name) controller disconnected (the adapter)")
     }
 
     private func calibrate(_ target: Device, job: CalibrationJob) {
@@ -542,7 +814,7 @@ final class SenseControllers: @unchecked Sendable {
             if (job.plan.attempts == 1 || calibratedNow), current(target, accepting: true) {
                 var faster = [UInt8](repeating: 0, count: 48)
                 halliday_sense_polling_report(&faster)
-                let result = IOHIDDeviceSetReport(target.device, kIOHIDReportTypeFeature, 0x08, faster, faster.count)
+                let result = target.setFeature(faster)
                 if result != kIOReturnSuccess {
                     log(String(format: "[sense] %@ faster polling failed (0x%08x)", target.hand.name, result))
                 }
@@ -554,9 +826,7 @@ final class SenseControllers: @unchecked Sendable {
             bytes[0] = 0x05
             var length = bytes.count
             // No app lock is held over the blocking HID operation.
-            let result = bytes.withUnsafeMutableBufferPointer {
-                IOHIDDeviceGetReport(target.device, kIOHIDReportTypeFeature, 0x05, $0.baseAddress!, &length)
-            }
+            let result = target.getFeature(0x05, into: &bytes, length: &length)
             guard current(target, accepting: true) else { job.plan.complete(); return }
             guard let pair = job.collector.consume(status: result, length: length, bytes: bytes) else { continue }
             // Generation and stop state cannot change between validation and
@@ -585,7 +855,7 @@ final class SenseControllers: @unchecked Sendable {
 
     private func detach(_ device: IOHIDDevice) {
         lock.lock()
-        let hand = devices.first { $0.value.device === device }?.key
+        let hand = devices.first { $0.value.device != nil && $0.value.device === device }?.key
         // The callback's context points at the Device: unregister before letting it go.
         if let hand, let d = devices[hand] {
             IOHIDDeviceRegisterInputReportCallback(device, d.buffer, Device.bufferSize, nil, nil)
@@ -604,9 +874,25 @@ final class SenseControllers: @unchecked Sendable {
     // --- `halliday --sense-probe [SECONDS]` ---
 
     /// Prints what the controllers send, a line a second each, for `seconds`: no window.
-    static func probe(seconds: Double, ledPhase: UInt8? = nil, ledCycle: Double = 1.0 / 60) {
+    /// `--polling`: the report that asks for more reports a second, sent again with other
+    /// numbers every five seconds, to see what the controllers and this Mac agree to.
+    func tryPolling(_ first: UInt16, _ second: UInt16) {
+        lock.lock()
+        let targets = Array(devices.values)
+        lock.unlock()
+        for target in targets {
+            var report = [UInt8](repeating: 0, count: 48)
+            halliday_sense_polling_report_with(&report, first, second)
+            let result = target.setFeature(report)
+            log(String(format: "[sense] %@: polling %d / %d asked (0x%08x)", target.hand.name, Int(first), Int(second), result))
+        }
+    }
+
+    static func probe(seconds: Double, ledPhase: UInt8? = nil, ledCycle: Double = 1.0 / 60, polling: Bool = false) {
         let sense = SenseControllers()
         sense.start()
+        var pollingTries: [(UInt16, UInt16)] = polling ? [(12, 2), (6, 2), (6, 1), (4, 1), (2, 1), (24, 2), (12, 2)] : []
+        var nextPolling = Date().addingTimeInterval(6)
         var ledsTaken = -1
         let names: [(Buttons, String)] = [(.trigger, "trigger"), (.grip, "grip"), (.stick, "stick"), (.ps, "PS"), (.menu, "menu"),
                                           (.lower, "lower"), (.upper, "upper"), (.triggerTouch, "trigger-touch"), (.gripTouch, "grip-touch"),
@@ -631,6 +917,11 @@ final class SenseControllers: @unchecked Sendable {
                     seen[hand, default: []].formUnion(fresh)
                     log("[sense] \(hand.name): first " + names.filter { fresh.contains($0.0) }.map(\.1).joined(separator: ", "))
                 }
+            }
+            if !pollingTries.isEmpty, Date() >= nextPolling {
+                let (first, second) = pollingTries.removeFirst()
+                sense.tryPolling(first, second)
+                nextPolling = Date().addingTimeInterval(5)
             }
             guard Date() >= nextLine else { continue }
             nextLine = nextLine.addingTimeInterval(1)

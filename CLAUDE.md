@@ -50,7 +50,7 @@ make publish NOTES=FILE  # the GitHub release v<version> with the DMG and the fe
 make lint       # privacy check (tools/check-privacy.sh) + rustfmt --check + clippy -D warnings
 make fmt        # format Rust code
 tools/fetch-reference.sh   # clone GAV, Monado and OpenXR-SDK into reference/ (git-ignored); builds the loader (cmake)
-cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
+cd core && cargo run -p halliday-probe -- list|info|stream [-s N] [-r FILE] [-n NOTE]|camera PREFIX [--mode N] [-n FRAMES]|hands DUMP.txt [--lag MS] [--fit] [--focal PX] [--mount] [--list]|hands-pair FILE [--lost]|hands-place FILE [--no-lean] [--tune K=V,...]|axes FILE|replay FILE|track FILE|imu FILE|reset|fisheye-pairs PREFIX [-n ROUNDS]|score [-v NAME:KEY=VALUE,...] [--ahead MS,...] [--per-file] FILE|DIR...|synth FILE|game-sim [-s N]|game-host [-s N] [--eye WxH] [--hz HZ]|game-peek FILE.ppm [--overlay N|--skybox]|game-frames N DIR [--step S]
 ```
 
 CI (`.github/workflows/ci.yml`, GitHub Actions, on every pull request and push to main): `make
@@ -132,7 +132,13 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   and `--cameras MODE [--camera-threshold N] [--leds [CYCLE_MS]]` to switch them on with a log
   line a second (`AppDelegate.updateCameras`); `--camera-dump FILE` also writes every exposure's
   spots, the head's pose at the exposure and each controller's orientation, for
-  `halliday-probe hands`. Before a capture, see `[sense] … connected` in the log: controllers
+  `halliday-probe hands`. Since 2026-12-07 the same file also holds every controller report as it
+  arrived (`report`), every fix the live tracker made (`fix`) and every hand pose given to a
+  game with the moment it was for (`pose`): `HandCapture.swift`, the lines' layout in its
+  header. A capture of real play is the benchmark for the controllers' tracking: how often a
+  hand is found by where it is in view, how long losses last, and how far a predicted pose was
+  from where the cameras then saw the hand. `halliday-probe hands` does not read the fisheye
+  mode's captures yet. Before a capture, see `[sense] … connected` in the log: controllers
   left lying go to sleep. An exposure's host time takes the wrap of the headset's 32-bit clock
   nearest to now.
 - Controllers seen by the cameras (ROADMAP W11 "E.2 in detail": the numbers, the captures, what is next): `tracking/leds.rs` (where the LEDs
@@ -176,6 +182,36 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   (`HEADING_JUMP`, `RESCAN_AFTER`: four LEDs a picture fitted the ring turned 90 to 160°, 5 to
   16 % of all fixes worn); the lean the solver finds (`HallidayHandFix.tilt`) turns the pointer
   too (`AppDelegate.seenLean`), not only the heading.
+- Controllers in play (ROADMAP W11 "E.2 in detail", "In play"; the first priority since
+  2026-12-07): the benchmark is a capture of real play replayed by `halliday-probe hands-pair
+  FILE [--lost] [--gravity] [--feed PART] [--list] [--sightings FILE] [--alignment X,Y,Z] [--bottom-only]`
+  through `PairedHandTracker`: how often each hand is found, each loss's length, jumps. Each exposure is fitted by its own
+  picture's size (`picture_geometry`, since 2026-12-08: a capture in which passthrough went on
+  and off was replayed in one geometry, both hands "lost" for as long as the other mode lasted). Run it
+  on every capture in `recordings/cameras/play-*.txt` before and after any change to the solver,
+  and keep a change only when several captures gain: the found rate moves by a few points on
+  tiny changes. `--lost` says for every exposure without a fix why (`Why` in `hand_pair.rs`)
+  and how many spots each camera holds that the other hand did not use. Camera mode 4
+  (`--four-cameras`): all four cameras' whole fisheyes at half size (`MODE4_SCALE`,
+  `PSVR2_TOP_FISHEYE`), the headset's own tracking mode, not the default (no passthrough
+  picture in it). In the solver: `MANY_SIGHTINGS` (12 LEDs may leave `MAX_RMS_MANY` 4 px over,
+  `SCAN_RMS_MANY` 2.4 in a search; fewer LEDs stay at 2 and 1.15: wider there took wrong
+  fits), `PAIR_ROWS` 3 px, `LEAN_FEEDBACK` (three tenths of each fix's lean go into the
+  orientation the next exposures are fitted from; a fix reports the whole correction, so the
+  app is unchanged), and of two unconfirmed fits wanting the same LEDs the strong one goes on.
+  Between reports: `sense.rs` follows the curve through three reports (`curve_turn`), and the
+  cameras' correction is taken whole when large (`CameraOrientationCorrection`); both behind
+  `Settings.senseMotionCompensation` ("Controller motion compensation", on; for a link that
+  reports often enough not to need it). macOS holds two controllers at 15 ms a report, and no
+  call from an app changes that. Where a hand is told to be: `halliday-probe hands-place FILE
+  [--no-lean] [--tune KEY=VALUE,...]` runs a capture's `PlaceFilter` again and measures every
+  pose given to the game against where the cameras then saw the hand (by the fix's age; and
+  how a hand held still trembles): run it on every capture before and after a change to
+  `place.rs` or to what feeds it. A pose is carried about 95 ms past its newest fix; the
+  accelerometer goes into the room through the cameras' heading and lean
+  (`sense.rs` `room_acceleration`, `halliday_sense_room_lean`, since 2026-12-08), and is
+  trusted less the harder the hand accelerates (`PlaceTuning::accel_noise_moving`). The passthrough's lens numbers (`HeadsetAdapter.swift`) are
+  checked against the core's by `tools/test-passthrough-lens.sh`.
 - The bottom cameras' whole field (camera mode 0x10, the default since 2026-11-13; `--narrow-cameras`
   for mode 3's four crops; ROADMAP W11 E.2): modes 1 and 3 send rectified crops of 82°; mode 0x10 sends the two bottom cameras' raw
   fisheye pictures (BC4, `camera::decode_bc4`, about 1000 × 1016 each, one above the other),
@@ -270,6 +306,53 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   sandbox (`arch -x86_64 env DYLD_INSERT_LIBRARIES=…/libsandboxfs.dylib SANDBOXFS_LAYER_MANIFEST=…
   WINEPREFIX=… WINEDEBUG=+debugstr,+wgl wine "C:\…\Game.exe"`; the values are in GameHub's
   launch log, `com.gamemac.www/wine-engine/wine-logs/`).
+- Which cameras (2026-12-08, `CameraModePolicy.swift`, `tools/test-camera-mode-policy.sh`): the
+  headset has no mode with both a picture for passthrough and the top cameras (Monado's list
+  ends at 0x10; modes 0x11 to 0x21, 0x30, 0x40, 0x80 and 0x100 send nothing), so the mode
+  follows the need: mode 4 (all four cameras at half size) while passthrough is off, mode 0x10
+  (the bottom pair's whole pictures) while it is on; `AppDelegate.updateCameras` asks again
+  when `cameraModeWanted` changes. `--four-cameras` / `--two-cameras` hold one mode for
+  comparing. The tracker's geometry is read from each exposure's own picture size
+  (`CameraModePolicy.geometry`), never from the mode asked for: the old mode's pictures still
+  arrive around a change. Measured worn with arms overhead, wide and behind the shoulders
+  (`recordings/cameras/wide-*.txt`): found 75 and 78 % with four cameras, 62 and 54 % with
+  two, losses over a second 4 against 23; in a frontal fast song four cameras are level on
+  found rate and a little coarser (pose error 1.0 cm median against 0.7; the bottom lens model
+  at half size was refitted and is right, the loss is the 512 x 508 pictures). Where this file
+  says mode 0x10 is the default, that is now the default with passthrough on. The switch
+  was worn the same day (instant, as the wearer saw it). In mode 4 an exposure's top pictures
+  arrive a few milliseconds after its bottom ones: `trackHands` waits for them up to 12 ms
+  (`CameraModePolicy.ready`); solved at once, nine exposures in ten went without their top
+  cameras (live 67 and 69 % found where the replay found 75 and 78). Worn the same day: live 91
+  and 96 % found in wide motion, the replay of the same capture 92 and 96, poses about 8 ms
+  older for it (1.0 cm median from where the hand then was). `HALLIDAY_CAMERA_PICTURES=FOLDER`
+  in the app's environment saves one exposure in twenty of mode 4's pictures (they show the
+  room: a folder under `recordings/`), for work on the spots' middles. Done 2026-12-08 from saved pictures (`halliday-probe spot-middles FOLDER`): in mode 4 an LED is a few saturated pixels, so its middle sat on whole and half pixels; its dim fringe, one pixel around, is now taken into the middle (`BlobOptions::halo`, mode 4 only). The two bottom cameras then disagree on a spot's row by 0.43 px (half of pairs; in mode 0x10's pixels) where they did by 0.96 for spots of 1 to 3 pixels, 0.43 against 0.82 for 4 to 8, 0.45 against 0.59 for larger; a fringe of two pixels, or a higher floor, was no better. Worn the same day: the live spots equal the same exposures' saved pictures run through the probe; with the controllers held near (spots of 14 pixels, their middles moved 0.13 px) the solver's fit is the same either way, 0.65 px on the same exposures: what is gained is on the small spots of a hand at arm's length, measured in play the same day (a capture with its pictures, the same exposures' spots found both ways): the solver's fit 0.38 px where it was 0.46 (median; better on 65 % of exposures), 0.32 against 0.40 for a hand beyond 70 cm, the same within 50 cm; the hand's place moves by a millimeter or so.
+- The controllers' own Bluetooth adapter (optional; docs/sense-adapter.md: read it before
+  touching any of this; 2026-12-08): macOS holds two controllers at a report every 15 ms, so
+  Halliday drives a USB Bluetooth adapter macOS has no driver for (Realtek RTL8761B) with a
+  Bluetooth host of its own, `core/halliday-core/src/adapter/` (`hci.rs`, `realtek.rs` the
+  firmware load, `host.rs` the host as a state machine with no I/O, tested against a stand-in
+  adapter in `host_tests.rs`, `usb.rs` the threads; `halliday_adapter_*`), about 400 reports a
+  second from each of two controllers (with 24 ms holes in stretches, cause unknown: the
+  firmware refuses a shorter poll interval, docs/sense-adapter.md "Open"; `halliday-probe adapter`
+  needs `--keys` with the app's pairings file to connect the app's controllers). In the app: `SenseAdapter.swift`, `SenseLink.swift`
+  (pure: the LED offset per link, 0.8 ms on the adapter against 2.3; when the adapter is taken
+  and let go; `tools/test-sense-link.sh`), and `SenseControllers` looks for it every 2 s. With
+  no adapter nothing of it runs: the Mac's Bluetooth path must stay as it is. Firmware:
+  `tools/fetch-adapter-firmware.sh` (pinned, never committed), in the bundle with its licence.
+  Keys in Application Support/Halliday/Controllers/adapter-pairings.txt; never log an address
+  or a key. `halliday-probe adapter [--pair] [--watch]` runs the host alone (`--watch`: follows it plugged in and pulled out, as the app does) (`HALLIDAY_ADAPTER_TRACE=1`).
+  The companion's Controllers section (2026-12-08, `ControllersPane`; `--companion-controllers-snapshot
+  OUT.png [absent|unsupported|ready|pairing|failed]`, in `make smoke`) shows each controller's link,
+  whether Halliday recognizes the adapter plugged in (`halliday_adapter_look`: none, known, or a
+  Bluetooth adapter it can't drive, by USB class), what to buy (`SenseAdapterGuide`: the TP-Link
+  UB500, Realtek's RTL8761B only; optional, said first) and pairs and forgets controllers (`SenseAdapterSummary`,
+  `setAdapterPairing`, 60 s; both controllers paired through it on the hardware 2026-12-08, and the adapter pulled out and plugged in again with Halliday open: let go, taken again, both controllers back by themselves; macOS took some seconds to show the replugged adapter, which the log's `USB shows` line tells). After changing the core, check the fix is in
+  the app's binary before a hardware test (`strings -a build/halliday | grep …`): a build once
+  left the app linked against the old library, and on 2026-12-08 a session ran a bundle whose binary
+  predated the core's change though `make` had run after it (`make lint test` between them): run `make`
+  last, and where no string tells, see the change's effect in the first seconds of the capture.
 - `sense.rs`: the PS VR2 Sense controllers (ported from Monado's `pssense`): input reports over
   Bluetooth or USB (CRC checked), the IMU calibration, and an orientation per controller (gyro,
   the accelerometer holding "up", a gyro bias learned at rest); exposed as `halliday_sense_*`. The
@@ -287,7 +370,7 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   `hand_pair_ffi.rs`; a weak fit can no longer take the other controller's LEDs), a lost one is
   confirmed on a second exposure before it jumps, each controller's orientation is taken at the
   exposure's own time from a history of its device clock (`sense_orientation_history.rs`,
-  `SensePoseTimeline`), the camera work is a serial worker keeping the newest exposure
+  `SensePoseTimeline`), the camera work is a serial worker solving every exposure in order (the newest two may wait; an exposure that waited for a controller's report is no longer dropped for the one after it: `HandExposureStaging.ready` gives the oldest first, since 2026-12-08)
   (`HandTrackingWorker`), optional per-device camera profiles (`CameraTrackingProfiles`; generic
   geometry by default). Output to a controller is serialized and keeps the LEDs' programmed
   timing through vibration (`sense_output.rs`, `SenseOutputPolicy`, `SenseLEDProgramming`,
@@ -538,7 +621,12 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   launcher's search) activates Halliday and makes the window key; a press on one of
   Halliday's own browser windows already in front gives that window the keys
   (`MouseOwner.takeKeys`: `press` raised a window only when another covered it). Never by
-  itself: only a chosen field takes the Mac's keys. Not tried on the headset yet. `Pacer` measures when frames are
+  itself: only a chosen field takes the Mac's keys. Worn 2026-12-07: the letters arrive. A Mac window's
+  interaction ended by the person's own mouse or keyboard (a click on empty space, Control
+  twice, Option+Esc) gives the mouse and the keyboard back to Halliday whatever controllers
+  are connected (`ControllerPointerPolicy.reclaim`, asked by `mouseOwnershipChanged`): with
+  Sense controllers connected it gave both up, the cursor on the Mac's desktop and no key
+  reaching Halliday (found worn that day; the fix worn 2026-12-08: both came back). `Pacer` measures when frames are
   really shown (`addPresentedHandler`; the log's `600 frames shown` line) and the pose is predicted
   that far, plus `--lookahead MS` (0 by default since 2026-11-15: the 6 ms found by eye at the first
   session predicted past the frame's moment once the late latch was in; `[` and `]` change it
@@ -585,14 +673,14 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   the pose is for the middle row, and the gyro's rate carries each row from there, as GAV
   does; `--no-scanout` for without, `--scanout-scale F` another length or direction; only
   with the late latch). `--no-late-latch` draws a frame in one piece as before; `--drawables 2`
-  (halves the frame rate on the headset) is for experiments.
+  (it once halved the frame rate on the headset; no longer with the compositor, see `[gap]` below) is for experiments.
 - PR #18's game image and cadence (docs/game-image.md, game-cadence.md, automatic-half-rate.md,
   game-spacewarp.md, game-view-geometry.md): Settings → Game image (headset and companion's
   Sound and display): render scale 50 to 100 % (1:1 is 2016 × 2048 an eye), FSR 1 EASU and RCAS
   (`GameUpscaler`, `app/Resources/fsr1/`, AMD MIT), an outer-edge field-of-view crop negotiated
   before the game renders (`GameImageSettingsGeometry`, `ProjectionGeometry`), all off by default;
   size and crop apply to the next game session, filters live. Cadence: 90 or 120 Hz chosen live
-  (`PSVR2RefreshModes`, confirmed before it is saved), and the game's budget Off / Half / Auto
+  (`PSVR2RefreshModes`, confirmed before it is saved; macOS puts the headset back at 90 Hz when the Mac's displays are rearranged, as when the browser's virtual display arrives, so the chosen rate is asked for again after a change of displays, `HeadsetRefreshKeeper`, at most three times in 30 s: until 2026-12-07 every session with the browser ran at 90 whatever was chosen), and the game's budget Off / Half / Auto
   (`GameHalfFrameRateMode`, `GameFrameCadence`, `GameAutoFrameRate`: Half after two 0.5 s windows
   under 97 % of the refresh, full-rate probes from 5 s, backing off 8/16/30 s) while head,
   controllers and display stay at full rate. Spacewarp 2× (`GameSpacewarp*`, `GameOpticalFlow`,
@@ -898,7 +986,9 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   raised it when frames then missed, 60 to 87 frames a second for the rest of a session; the
   floor kept the GPU busy between frames). With the compositor the clock did not fall in two
   5-minute sessions (2026-11-28); if frames fall like that again after some minutes, the floor
-  is the first thing to bring back. The lens pass's shortest time in `[stat]` reads the clock:
+  is the first thing to bring back. It does fall with the browser open (2026-12-07, docs/COMFORT.md
+  F3e: 0.6 % of refreshes lost against 0.13 % with a floor rebuilt for the compositor, unworn);
+  the floor waits for a worn comparison. The lens pass's shortest time in `[stat]` reads the clock:
   0.99 ms is 1398 MHz, 1.24 is 1110, 1.70 is 808, 2.24 is 612.
 - `FrameTrace.swift` (ROADMAP W19.11): on the headset (and `--test-headset`) every refresh lost is
   a `[hitch]` line: "main thread late" (the frame started over one and a half periods after the
@@ -910,7 +1000,18 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   without a fade; `gpuNote`: panel uploads over 0.5 ms on the GPU); at most 12 a 5 s, then a
   count. With #18's compositor a late scene no longer loses a refresh (the one before is shown
   again, turned): "main thread late" now means the content stalled, and refreshes really lost
-  are the `[presenter]` line's `refreshGaps`; `drawn` is fed from the presenter's lens pass. The
+  are the `[presenter]` line's `refreshGaps`, each told by a `[gap]` line (2026-12-07,
+  `CompositorPresentationTelemetry.Gap`, at most 12 a 5 s): the last five presents, the late
+  one last, each with its pulse and scene, the time since the present before, and what it
+  spent from the pulse to asking for a drawable, waiting for it, encoding, in the GPU's queue,
+  on the GPU, and from its commit to being shown. Found with it, unworn on the headset: about
+  1 % of refreshes are lost in bursts of a fraction of a second (the catch a wearer sees now
+  and then), and in every one Halliday's own work was on time, done about 6 ms before its
+  refresh, the picture shown a refresh late all the same; the cause is not known (bursts came
+  with other programs busy on the GPU in some runs, but an animation on the Mac's own screen
+  brought none). `--drawables 2` holds 120 with the compositor and halves the delay from the
+  head's orientation to the eyes (12 ms for 25 to 28), with slightly more refreshes lost: not
+  worn yet, three stays the default; `drawn` is fed from the presenter's lens pass. The
   companion redraws every 2 s once the headset is off: hitches then on a 2 s grid are its own.
   (`[gpu-share]` logs an IOKit look over 2 ms.)
   Look there first for any stutter: a regular spacing between lines names a timer. Debug:
@@ -1116,7 +1217,8 @@ in `recordings/` (git-ignored); the format is documented in `core/halliday-core/
   hand (4 m out when it meets nothing), so near panels are hit where the saber shows; on a Mac
   window the controller posts the mouse's events itself (`MouseOwner.controllerRelease`,
   `controllerMoved`, `controllerScroll`: the tap only sees a real mouse). Unseen, the saber is
-  drawn from a guessed place beside the body, `fromHand`, which also draws its hilt in the scene shader.
+  drawn from a guessed place (below), `fromHand`, which also draws its hilt in the scene shader.
+  A hand the cameras don't see (2026-12-08, `LostHand.swift`, `tools/test-lost-hand.sh`): past the fused place's 0.6 s it is no longer put at a fixed spot in front of the body (a hand behind the back was drawn in front of the chest) but carried from where the cameras last saw it, about a point 30 cm behind the controller (the elbow) by how far the controller has turned since, and along with the head; blended in from 0.25 s after the newest fix, kept within 0.95 m of the eyes, forgotten at a recenter, and a hand found again glides to its place. For a game's hands and the beam's start (`AppDelegate.handPlaceOrGuess`); the fixed spot only until the cameras have seen the hand once. On captures of play, fixes hidden for 0.6 to 4 s from hands in view: 18 to 20 cm off (median; 40 at the 90th percentile) against 30 to 38 held still and 46 for the fixed spot; at the first fix after real losses 8 to 22 against 23 to 32. Worn 2026-12-08: the hidden hand looked believable; coming back into view it lagged a moment and made a small jump at the edge of the cameras' view, then moved smoothly (unmeasured: that session's capture was not written).
   Trigger and grip go through `clickedInView` / `releasedInView`, the stick through `scrolled`.
   `--no-sense` leaves the controllers alone.
 - On the headset, tracked heights are lifted (`TrackedSource.lift`) so the eyes are 1.25 m (seated)

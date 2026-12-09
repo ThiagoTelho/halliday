@@ -420,7 +420,7 @@ launch, test runs included, replaces `~/Library/Logs/Halliday.log` and its prede
   worn `--camera-dump` in the default mode, a minute of ordinary use and a minute of fast
   swings, both controllers. Not changed blind: at 1.97 px a wrong heading passed before.
 - C2.4 ✅ 2026-11-20 (not yet run on the headset). `PlaceTuning.unseen`, 0.6 s: after that
-  `place` gives nothing and the app draws its guess beside the body; the beam's start glides
+  `place` gives nothing and the app draws its guess (since 2026-12-08 `LostHandGuess`: carried about the elbow, not a spot beside the body); the beam's start glides
   between the two (`beamStartOffset`, 70 ms). `lost` stays 3 s for what is one track.
 - C2.5 ⬜ Fixes weighted by sightings, spread and one camera or two; a gate on unlikely ones
   (F13). With C2.3's capture, to have numbers.
@@ -493,8 +493,49 @@ fitted from LED fixes.
 - LED sync refinement; a 1-euro filter on the pointer; calibration refined online.
 - The `IOSurface … fClientTask not found` kernel lines, two a frame: trace them.
 
+### F3e. The clock falls again with the browser open (2026-12-07) ⬜ a fix kept in reserve
+
+With PR #18's compositor the clock held in sessions on Home and in games, and the floor was not
+kept. It does fall with Halliday's browser open, measured with nobody wearing the headset
+(`open -g … --no-activate --sample-home --mute --no-companion --setup-done --app
+halliday:browser`, five minutes each):
+
+| Run | Lens pass, shortest | Scene | Refreshes lost |
+|---|---|---|---|
+| Home only, 120 Hz | 1.40 ms | 3.9 ms | 0.04 % |
+| Browser, 90 Hz (the refresh rate lost: see below) | 3.19 ms | 12 ms | about 0.7 % |
+| Browser, 120 Hz | 2.7 to 3.2 ms | 10 to 11 ms | about 0.6 % |
+| Browser, 120 Hz, with the GPU floor | 1.40 ms | 5.1 ms | 0.13 % |
+
+- Within a minute of the browser opening the lens pass's shortest time goes from 1.40 ms (the
+  full 1398 MHz) to about 3.2 (612 MHz). A scene then takes longer than a refresh; the
+  compositor shows each scene twice, and a lens pass that arrives while a scene is on the GPU
+  waits behind it: the `[gap]` lines of these runs show the late present's GPU work at 14 to
+  21 ms where it is 2 to 4 otherwise.
+- Both worn browser sessions of 2026-12-07 were in that state for 83 % of their `[stat]`
+  lines and lost 0.9 and 1.0 % of refreshes. A worn game session the same day kept the clock
+  (1.58 ms) and lost 0.19 %.
+- Why the browser and not Home is not known: the scene costs the same at the full clock (4.0
+  against 3.9 ms).
+- Found on the way, and fixed: the browser's virtual display arriving put the headset back at
+  90 Hz whatever rate was chosen (`HeadsetRefreshKeeper`).
+- The floor as tried is the 2026-11-20 one rebuilt on the compositor: a rule of its own,
+  tested (`GPUFloorDuty`: it starts full, rises by a third when a 30-frame window's median
+  cost passes 0.72 of a refresh, falls slowly under 0.55, and steps aside while a game or an
+  immersive page presents), `GPUFloor` doing the work between frames, fed from
+  `Renderer.renderLatched`, `floor=` in `[stat]`, `--no-gpu-floor` and `--gpu-floor`. It costs
+  GPU share (Halliday 70 % to 95 % in the run above) and so power and heat, which is why it
+  waits for a worn comparison: the one worn try lasted 45 seconds. It is not on main; the
+  person keeping this repository has it on a local branch. To judge it: the browser for
+  several minutes each way, the `[presenter]` lines' `refreshGaps` and the lens pass's
+  shortest time in `[stat]`.
+- What the floor does not explain: the 0.1 to 0.2 % left with the clock held, where
+  Halliday's work is on time and the picture is shown a refresh late (ROADMAP 1.7).
+
 ## Log
 
+- 2026-12-07: the clock falls with the browser open (F3e); the floor rebuilt and measured
+  unworn, kept in reserve.
 - 2026-11-20: investigation, this file. C1.1, C1.2, C2.1, C2.4, C2.7 built; C2.2 in part.
   `make lint test smoke` pass.
 - 2026-11-20: the GPU floor adaptive and on by default, committed (4418627); the

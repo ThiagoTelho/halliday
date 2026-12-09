@@ -20,6 +20,10 @@ struct CompanionStatus: Equatable {
     var displayHz = 0
     var framesPerSecond = 0.0
     var controllers: [String] = []
+    /// Both controllers, connected or not, for the Controllers section.
+    var controllerStates = [SenseControllerStatus(name: "Left"), SenseControllerStatus(name: "Right")]
+    /// The optional Bluetooth adapter for the controllers.
+    var adapter = SenseAdapterSummary()
     var playing: String?
     /// Nil without the headset (no cameras).
     var passthrough: Bool?
@@ -132,6 +136,11 @@ final class CompanionModel: ObservableObject {
 
     var readStatus: (() -> CompanionStatus)?
     var onRecenter: (() -> Void)?
+    /// The controllers' Bluetooth adapter: look for controllers in pairing mode (or stop), forget a hand's (0 left, 1 right).
+    var onAdapterPairing: ((Bool) -> Void)?
+    var onAdapterForget: ((Int) -> Void)?
+    /// Look for the adapter now, and try again one that failed.
+    var onAdapterLook: (() -> Void)?
     var onPassthrough: (() -> Void)?
     var onInstall: ((URL) -> Void)?
     var onRemove: ((QuestApp) -> Void)?
@@ -325,7 +334,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
 
 private enum Section: String, CaseIterable, Identifiable {
     case overview = "Overview", sound = "Sound and display", space = "Space", apps = "Apps", extensions = "Extensions", games = "Games",
-         windows = "Mac windows", browser = "Browser", tracking = "Tracking", performance = "Performance", controls = "Controls"
+         windows = "Mac windows", browser = "Browser", controllers = "Controllers", tracking = "Tracking", performance = "Performance", controls = "Controls"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -336,6 +345,7 @@ private enum Section: String, CaseIterable, Identifiable {
         case .extensions: "puzzlepiece.extension"
         case .browser: "globe"
         case .tracking: "scope"
+        case .controllers: "gamecontroller.fill"
         case .games: "desktopcomputer"
         case .windows: "macwindow.on.rectangle"
         case .performance: "speedometer"
@@ -445,6 +455,7 @@ private struct CompanionView: View {
                     case .extensions: ExtensionsPane(model: model)
                     case .browser: BrowserPane(model: model)
                     case .tracking: TrackingPane(model: model)
+                    case .controllers: ControllersPane(model: model)
                     case .games: GamesPane(model: model)
                     case .windows: MacWindowsPane(model: model)
                     case .performance: PerformancePane(model: model)
@@ -509,6 +520,31 @@ extension CompanionSnapshot {
     static func controls(to path: String, width: CGFloat = 1060) {
         render(CompanionView(model: CompanionModel(), initialSection: .controls), to: path,
                size: CGSize(width: width, height: 2300))
+    }
+
+    /// The Controllers section (`--companion-controllers-snapshot OUT.png [STATE]`: absent,
+    /// unsupported, ready, pairing, failed), with made-up controllers.
+    static func controllers(to path: String, state: String = "ready") {
+        let model = CompanionModel()
+        var left = SenseControllerStatus(name: "Left"), right = SenseControllerStatus(name: "Right")
+        left.connected = true; left.battery = 80; right.connected = true; right.battery = 55; right.charging = true
+        var adapter = SenseAdapterSummary()
+        switch state {
+        case "unsupported": adapter.state = .unsupported("0a12:0001"); left.link = .mac; right.link = .mac
+        case "failed":
+            adapter.state = .failed("it did not answer"); adapter.usb = .init(vendor: 0x2357, product: 0x0604)
+            left.link = .mac; right.link = .mac
+        case "ready", "pairing":
+            adapter.state = .ready; adapter.usb = .init(vendor: 0x2357, product: 0x0604)
+            adapter.pairedLeft = true; adapter.pairing = state == "pairing"
+            left.link = .adapter; left.reportsPerSecond = 398; left.pairedWithAdapter = true
+            right.connected = state == "ready"; right.link = .mac
+        default: left.connected = false; right.connected = false
+        }
+        model.status.adapter = adapter
+        model.status.controllerStates = [left, right]
+        render(CompanionView(model: model, initialSection: .controllers), to: path,
+               size: CGSize(width: 1060, height: 1500))
     }
 
     static func gameImage(to path: String) {
@@ -929,11 +965,107 @@ private struct BrowserPane: View {
     }
 }
 
+/// The controllers and their optional Bluetooth adapter, in one place: what is connected and
+/// through which radio, whether Halliday recognizes the adapter plugged in, how to pair with
+/// it and how to go back. The wording is `SenseAdapterGuide`'s (tested).
+private struct ControllersPane: View {
+    @ObservedObject var model: CompanionModel
+    var body: some View {
+        let adapter = model.status.adapter
+        CompanionCard(title: "Controllers") {
+            ForEach(model.status.controllerStates, id: \.name) { c in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: "gamecontroller").frame(width: 22).foregroundStyle(c.connected ? companionAccent : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(c.name) controller")
+                        if let line = c.linkLine { Text(line).font(.callout).foregroundStyle(.secondary).monospacedDigit() }
+                    }
+                    Spacer()
+                    Text(c.value).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            if !model.status.controllerStates.contains(where: \.connected) {
+                Text("Press PS on a controller to wake it. One never used with this Mac has to be paired first, below.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Divider()
+            Text("Hold PS to recenter. In a game, tap PS to open or close Halliday; “Calibrate pointer” is in the game panel.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button { model.onRecenter?() } label: { Label("Recenter", systemImage: "scope") }
+        }
+        CompanionCard(title: "Bluetooth adapter · optional") {
+            Text(SenseAdapterGuide.whatItIs).font(.callout).foregroundStyle(.secondary)
+            Divider()
+            FactRow(symbol: "dot.radiowaves.left.and.right", title: "Status", value: adapter.value, good: adapter.good)
+            FactRow(symbol: "cable.connector", title: "Plugged in", value: adapter.model, good: adapter.recognized)
+            FactRow(symbol: adapter.recognized == false ? "xmark.circle" : "checkmark.circle", title: "Recognized by Halliday",
+                    value: adapter.recognized.map { $0 ? "Yes" : "No" } ?? "Nothing to recognize", good: adapter.recognized)
+            if let advice = adapter.advice {
+                Text(advice).font(.callout).foregroundStyle(adapter.good == false ? Color.orange : Color.secondary)
+            }
+            if adapter.state != .ready {
+                HStack(spacing: 10) {
+                    Button { model.onAdapterLook?() } label: { Label("Look again", systemImage: "arrow.clockwise") }
+                    Text(SenseAdapterGuide.looksByItself).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            Label(SenseAdapterGuide.whatToBuy, systemImage: "cart").font(.callout).foregroundStyle(.secondary)
+        }
+        CompanionCard(title: "Pair a controller with the adapter") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(SenseAdapterGuide.pairingSteps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(i + 1).").foregroundStyle(companionAccent).monospacedDigit().frame(width: 18, alignment: .trailing)
+                        Text(step)
+                    }
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            if adapter.pairing {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for a controller in pairing mode…")
+                    Spacer()
+                    Button { model.onAdapterPairing?(false) } label: { Label("Stop looking", systemImage: "xmark") }
+                }
+            } else {
+                Button { model.onAdapterPairing?(true) } label: { Label("Pair a controller", systemImage: "plus") }
+                    .disabled(!adapter.canPair)
+                if !adapter.canPair {
+                    Text("Available once the adapter is plugged in and ready.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            ForEach([("Left", adapter.pairedLeft, 0), ("Right", adapter.pairedRight, 1)], id: \.2) { name, paired, hand in
+                HStack(spacing: 12) {
+                    Image(systemName: paired ? "link" : "link.badge.plus").frame(width: 22).foregroundStyle(paired ? companionAccent : Color.secondary)
+                    Text("\(name) controller")
+                    Spacer()
+                    Text(paired ? "Paired with the adapter" : "Not paired with the adapter").foregroundStyle(.secondary)
+                    if paired { Button("Forget") { model.onAdapterForget?(hand) } }
+                }
+            }
+            Text(SenseAdapterGuide.backToTheMac).font(.callout).foregroundStyle(.secondary)
+        }
+        CompanionCard(title: "Without the adapter") {
+            Text("Pair each controller with the Mac itself: in System Settings → Bluetooth, hold Create and PS (left) or Options and PS (right) until its light blinks fast, then choose it in the list. Everything in Halliday works this way too.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") { NSWorkspace.shared.open(url) }
+            } label: { Label("Open Bluetooth settings", systemImage: "gearshape") }
+        }
+    }
+}
+
 private struct TrackingPane: View {
     @ObservedObject var model: CompanionModel
     var body: some View {
         CompanionCard(title: "PS VR2 tracking") {
             Toggle("LED sync feedback", isOn: model.setting(\.senseLEDFeedback)).toggleStyle(.switch)
+            Toggle("Controller motion compensation", isOn: model.setting(\.senseMotionCompensation)).toggleStyle(.switch)
+            Text("Fills in a controller's motion between its Bluetooth reports and follows the cameras at once after a fast swing.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         let ms = model.status.predictionMs
         CompanionCard(title: "Prediction") {
@@ -947,11 +1079,8 @@ private struct TrackingPane: View {
             Text("How much further ahead than measured Halliday predicts the head. 0 is where things stay put best; change it while nodding quickly and watching a panel. It goes back to 0 when Halliday starts.")
                 .font(.callout).foregroundStyle(.secondary)
         }
-        CompanionCard(title: "Controllers") {
-            Text("Controller aim uses its default alignment. Hold PS to recenter. In a game, tap PS to open or close Halliday; intentional pointer calibration is available in the game panel.")
-                .font(.callout).foregroundStyle(.secondary)
-            Button { model.onRecenter?() } label: { Label("Recenter", systemImage: "scope") }
-        }
+        Text("The controllers, their pairing and the optional Bluetooth adapter are in Controllers.")
+            .font(.callout).foregroundStyle(.secondary)
     }
 }
 

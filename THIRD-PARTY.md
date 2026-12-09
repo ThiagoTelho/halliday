@@ -242,6 +242,24 @@ Halliday's Rust core links these into the app (Cargo fetches them when building)
 - **openxr-sys** (https://github.com/Ralith/openxrs), the OpenXR runtime's types: MIT or
   Apache-2.0.
 
+## Bumble and Realtek's Bluetooth firmware
+
+https://github.com/google/bumble
+
+The optional USB Bluetooth adapter for the controllers (docs/sense-adapter.md) is driven by
+Halliday's own Bluetooth host (`core/halliday-core/src/adapter/`). How an RTL8761B adapter is
+given its firmware (`realtek.rs`: the patch file's layout and the download command's pieces)
+was written after Bumble's `bumble/drivers/rtk.py`. Apache License 2.0 (Copyright 2021-2023
+Google LLC). No Bumble code is in Halliday.
+
+The firmware itself (`rtl8761bu_fw.bin`, `rtl8761bu_config.bin`) is Realtek's, as the
+linux-firmware project distributes it (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git,
+`rtl_bt/`). Not part of Halliday's sources: `tools/fetch-adapter-firmware.sh` downloads it pinned
+by tag and fingerprint into `reference/adapter-firmware/`, and the app bundle carries the two
+files unmodified (`Contents/Resources/adapter/`) with Realtek's licence
+(`Licenses/Realtek-firmware-LICENCE.txt`: redistribution in binary form, without modification;
+Copyright (c) 2010, Realtek Semiconductor Corporation).
+
 ## Sparkle
 
 https://sparkle-project.org (https://github.com/sparkle-project/Sparkle)

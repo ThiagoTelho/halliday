@@ -58,6 +58,11 @@ $(SPARKLE): tools/fetch-sparkle.sh
 	tools/fetch-sparkle.sh
 	@touch $@
 
+# The firmware of the optional Bluetooth adapter for the controllers (Realtek's, redistributable),
+# fetched pinned by tools/fetch-adapter-firmware.sh and never committed. A build goes on without
+# it when it can't be fetched (the adapter then says it needs it); `make release` refuses.
+ADAPTER_FW := reference/adapter-firmware
+
 # The app finds Sparkle in its bundle's Frameworks; build/halliday run alone (make smoke, make run)
 # in reference/sparkle.
 $(BUILD)/halliday: $(SWIFT_SRCS) $(CORE_LIB) $(SPARKLE) core/halliday-core/include/halliday_core.h app/Sources/CHallidayCore/module.modulemap app/Sources/CVirtualDisplay/CGVirtualDisplay.h
@@ -84,6 +89,10 @@ $(APP): $(BUILD)/halliday $(VRCLIENT) LICENSE THIRD-PARTY.md tools/collect-licen
 	@# built it, its OpenXR runtime built again first: the runner beside a runtime older than the app's
 	@# side of the bridge plays, but the app never takes it for a game (2026-11-30, after PR #18).
 	if [ -x $(BUILD)/quest/klepton-runner ]; then $(MAKE) quest-libs && mkdir -p $(APP)/Contents/Resources/quest && cp -f $(BUILD)/quest/* $(APP)/Contents/Resources/quest/; fi
+	@# The optional Bluetooth adapter's firmware (SenseAdapter.swift reads Resources/adapter).
+	tools/fetch-adapter-firmware.sh || echo "warning: the Bluetooth adapter's firmware could not be fetched; building without it"
+	rm -rf $(APP)/Contents/Resources/adapter
+	if [ -f $(ADAPTER_FW)/rtl8761bu_fw.bin ]; then mkdir -p $(APP)/Contents/Resources/adapter && cp $(ADAPTER_FW)/rtl8761bu_fw.bin $(ADAPTER_FW)/rtl8761bu_config.bin $(APP)/Contents/Resources/adapter/; fi
 	@# The licences of everything the bundle carries (THIRD-PARTY.md says what each is).
 	tools/collect-licenses.sh $(APP)/Contents/Resources/Licenses
 	@# Sparkle, without its XPC services (only sandboxed apps need them), each part signed inside out.
@@ -120,6 +129,8 @@ smoke: $(BUILD)/halliday
 	$(BUILD)/halliday --snapshot $(BUILD)/snapshot.png
 	test -s $(BUILD)/snapshot.png
 	$(BUILD)/halliday --companion-controls-snapshot $(BUILD)/controls.png
+	$(BUILD)/halliday --companion-controllers-snapshot $(BUILD)/controllers.png unsupported
+	test -s $(BUILD)/controllers.png
 	test -s $(BUILD)/controls.png
 
 # The OpenXR runtime (spike, ROADMAP W8): the library and its manifest side by side in

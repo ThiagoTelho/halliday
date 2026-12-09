@@ -176,11 +176,17 @@ impl InputReport {
 /// first.
 pub const POLLING_RATE_REPORT_LEN: usize = 48;
 pub fn polling_rate_report() -> [u8; POLLING_RATE_REPORT_LEN] {
+    polling_rate_report_with(0x000C, 0x0002)
+}
+
+/// The same report with other numbers than Monado's, for finding out what a controller and
+/// this Mac's Bluetooth agree to (`halliday --sense-probe --polling`).
+pub fn polling_rate_report_with(first: u16, second: u16) -> [u8; POLLING_RATE_REPORT_LEN] {
     let mut r = [0u8; POLLING_RATE_REPORT_LEN];
     r[0] = 0x08;
     r[1] = 0x0E;
-    r[2..4].copy_from_slice(&0x000Cu16.to_le_bytes());
-    r[4..6].copy_from_slice(&0x0002u16.to_le_bytes());
+    r[2..4].copy_from_slice(&first.to_le_bytes());
+    r[4..6].copy_from_slice(&second.to_le_bytes());
     let crc = crc32(&[0x53], &r[..POLLING_RATE_REPORT_LEN - 4]);
     r[POLLING_RATE_REPORT_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
     r
@@ -416,12 +422,38 @@ impl Calibration {
 const GRAVITY_GAIN: f32 = 1.5;
 /// The pull is only trusted while the controller is close to resting (1 g ± this, in g).
 const GRAVITY_WINDOW: f32 = 0.15;
+/// And while it hardly turns: in full up to the first rate (rad/s, about 30°/s), not at all from
+/// the second (115°/s). A swinging hand's accelerometer reads near 1 g again and again in
+/// directions far from gravity; followed, it put "up" 20° and more off in fast play, more than
+/// the cameras' fit takes up, and the controller was lost for seconds (2026-12-07).
+const CALM_RATE: f32 = 0.5;
+const BUSY_RATE: f32 = 2.0;
 
 /// Below this rate (rad/s, about 2°/s) a controller at rest is taken to be still, and what its
 /// gyro still reads is its bias: the left controller measured drifted 12° of heading a minute.
 const STILL_RATE: f32 = 0.035;
 /// How fast the bias estimate follows, per report.
 const BIAS_GAIN: f32 = 0.02;
+/// The longest step (seconds) the curve through three reports is used for: over Bluetooth a
+/// report comes every 15 ms, and one that never came leaves 30.
+const CURVE_STEP: f32 = 0.028;
+
+/// The turn (a rotation vector) over the newest of two steps, `step` seconds long, from the
+/// parabola through the rates at three reports, the first two `before` seconds apart.
+fn curve_turn(rates: [Vec3; 3], before: f32, step: f32) -> Vec3 {
+    let (a, b) = (-f64::from(before), f64::from(step));
+    [0, 1, 2].map(|k| {
+        let (y0, y1, y2) = (
+            f64::from(rates[0][k]),
+            f64::from(rates[1][k]),
+            f64::from(rates[2][k]),
+        );
+        // y = y1 + p s + q s², s from the middle report.
+        let q = ((y0 - y1) / a - (y2 - y1) / b) / (a - b);
+        let p = (y2 - y1) / b - q * b;
+        (y1 * b + p * b * b / 2.0 + q * b * b * b / 3.0) as f32
+    })
+}
 
 /// One controller: its newest inputs and its orientation.
 #[derive(Debug, Clone)]
@@ -435,6 +467,13 @@ pub struct Controller {
     angular_velocity: Vec3,
     /// What the gyro reads while the controller is still, in rad/s (on top of the calibration's).
     gyro_trim: Vec3,
+    /// The rate of the report before, for the turn between the two.
+    fused_rate: Option<Vec3>,
+    /// The report before that one: its rate and the time from it to the report before
+    /// (seconds), for the curve through three ([`Controller::set_reconstruction`]).
+    fused_before: Option<(Vec3, f32)>,
+    /// Whether the turn between two reports follows a curve through three.
+    reconstruct: bool,
     last_ticks: Option<u32>,
     /// When the newest report was taken.
     taken: Option<std::time::Instant>,
@@ -448,12 +487,26 @@ pub struct Controller {
     /// cameras see where it really points. None until they have: the accelerometer's sideways
     /// part can't be put in the room's frame without it, and is then left out.
     room_yaw: Option<f32>,
+    /// The lean the cameras see on top of it (a turn about the room's x and z, radians).
+    room_lean: [f32; 2],
     /// The controller's own clock since its first report (s), and what is added to it for the
     /// host's: the least seen of arrival minus that clock, so a report held up on its way
     /// doesn't count as taken late.
     device_s: f64,
     clock_offset: Option<f64>,
     orientation_history: OrientationHistory,
+}
+
+/// What the accelerometer measured (the controller's frame, m/s²) as the controller's
+/// acceleration in the room, gravity taken off: turned by the controller's own orientation,
+/// then by what the cameras add to it, the heading `yaw` (about y) and the `lean` (about the
+/// room's x and z), all radians.
+pub fn room_acceleration(orientation: Quat, yaw: f32, lean: [f32; 2], accel: Vec3) -> Vec3 {
+    let room = Quat::from_rotation_vector([lean[0], 0.0, lean[1]])
+        * Quat::from_axis_angle([0.0, 1.0, 0.0], yaw)
+        * orientation;
+    let a = room.rotate(accel);
+    [a[0], a[1] - GRAVITY, a[2]]
 }
 
 impl Controller {
@@ -465,6 +518,9 @@ impl Controller {
             heading: 0.0,
             angular_velocity: [0.0; 3],
             gyro_trim: [0.0; 3],
+            fused_rate: None,
+            fused_before: None,
+            reconstruct: true,
             last_ticks: None,
             taken: None,
             newest: None,
@@ -473,10 +529,18 @@ impl Controller {
             settled: false,
             place: Default::default(),
             room_yaw: None,
+            room_lean: [0.0; 2],
             device_s: 0.0,
             clock_offset: None,
             orientation_history: OrientationHistory::new(),
         }
+    }
+
+    /// Whether the turn between two reports follows the curve through three (on at first),
+    /// or the straight line between two, as before 2026-12-08. A link fast enough (a report
+    /// every millisecond or two) has no use for it.
+    pub fn set_reconstruction(&mut self, on: bool) {
+        self.reconstruct = on;
     }
 
     pub fn set_calibration(&mut self, calibration: Calibration) {
@@ -545,10 +609,16 @@ impl Controller {
         let (Some(yaw), true) = (self.room_yaw, self.settled) else {
             return;
         };
-        let room = Quat::from_axis_angle([0.0, 1.0, 0.0], yaw) * self.orientation();
-        let a = room.rotate(accel);
-        self.place
-            .sample(self.device_s + kept, [a[0], a[1] - GRAVITY, a[2]]);
+        let a = room_acceleration(self.orientation(), yaw, self.room_lean, accel);
+        self.place.sample(self.device_s + kept, a);
+    }
+
+    /// The lean the cameras see between the controller's own orientation and the room (a turn
+    /// about the room's x and z, radians, applied after the heading): while a hand swings the
+    /// controller's "up" is out by 10 degrees and more, and its accelerometer, turned into the
+    /// room without the lean, pushed the place that far aside.
+    pub fn set_room_lean(&mut self, x: f32, z: f32) {
+        self.room_lean = [x, z];
     }
 
     /// The cameras see where the controller really points: `yaw` (radians about y) on top of its
@@ -587,16 +657,46 @@ impl Controller {
         }
         // A gap (the controller slept, reports were lost) is not integrated across.
         if dt <= 0.0 || dt > 0.25 {
+            self.fused_rate = None;
+            self.fused_before = None;
             return;
         }
-        let mut rate = gyro;
-        if resting {
+        let before = self.fused_rate.unwrap_or(gyro);
+        // The turn over the step is the mean of the rates at its two ends: at 60 reports a
+        // second a fast turn's rate changes much between two.
+        let mut rate = crate::math::scale(crate::math::add(gyro, before), 0.5);
+        if self.reconstruct {
+            // Better: the rate followed a curve between the two, not a straight line. The curve
+            // through this report and the two before it gives the turn of this step, and the
+            // axis turning within the step adds its own part (half the cross product of the
+            // step's two halves). Measured on a controller sending 800 reports a second and
+            // thinned to 66: the drift over half a second of hard swings went from 0.62° to
+            // 0.17°, what 133 reports a second give with the straight line. Only between
+            // reports evenly spaced: across a report that never came the curve is a guess.
+            if let (Some((earlier, earlier_dt)), true) = (self.fused_before, dt < CURVE_STEP) {
+                if earlier_dt < CURVE_STEP {
+                    rate = crate::math::scale(
+                        curve_turn([earlier, before, gyro], earlier_dt, dt),
+                        1.0 / dt,
+                    );
+                }
+            }
+            rate = crate::math::add(
+                rate,
+                crate::math::scale(crate::math::cross(before, gyro), dt / 12.0),
+            );
+        }
+        self.fused_before = self.fused_rate.map(|r| (r, dt));
+        self.fused_rate = Some(gyro);
+        let calm = (1.0 - (crate::math::length(gyro) - CALM_RATE) / (BUSY_RATE - CALM_RATE))
+            .clamp(0.0, 1.0);
+        if resting && calm > 0.0 {
             // Where the orientation says up is, in the controller's own axes, against where the
             // accelerometer says it is: turn towards the latter.
             let expected = self.orientation.conjugate().rotate([0.0, 1.0, 0.0]);
             let measured = crate::math::scale(accel, 1.0 / g);
             let error = crate::math::cross(measured, expected);
-            rate = crate::math::add(rate, crate::math::scale(error, GRAVITY_GAIN));
+            rate = crate::math::add(rate, crate::math::scale(error, GRAVITY_GAIN * calm));
         }
         let step = Quat::from_rotation_vector(crate::math::scale(rate, dt));
         self.orientation = (self.orientation * step).normalized();
@@ -675,6 +775,27 @@ fn rotation_between(from: Vec3, to: Vec3) -> Quat {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_accelerometer_is_turned_into_the_room_by_the_lean_the_cameras_see() {
+        // A hand pushed 20 m/s² to its right, the controller level and facing ahead in truth,
+        // while its own orientation has "up" 15 degrees out about z (as it does mid-swing).
+        let out = 15f32.to_radians();
+        let own = Quat::from_rotation_vector([0.0, 0.0, out]);
+        let felt = [20.0, GRAVITY, 0.0];
+        let off = |a: Vec3| ((a[0] - 20.0).powi(2) + a[1].powi(2) + a[2].powi(2)).sqrt();
+        // Without the lean the push is turned aside, and part of gravity is taken for motion.
+        let without = room_acceleration(own, 0.0, [0.0; 2], felt);
+        assert!(off(without) > 5.0, "{without:?}");
+        // The cameras see the lean (what takes the controller's orientation to the room's).
+        let with = room_acceleration(own, 0.0, [0.0, -out], felt);
+        assert!(off(with) < 0.01, "{with:?}");
+        // It comes after the heading: a controller whose heading the cameras correct by 0.7
+        // has its lean in the room's axes, not its own.
+        let own = Quat::from_axis_angle([0.0, 1.0, 0.0], -0.7) * own;
+        let with = room_acceleration(own, 0.7, [0.0, -out], felt);
+        assert!(off(with) < 0.01, "{with:?}");
+    }
+
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
@@ -1106,6 +1227,93 @@ mod tests {
             -std::f32::consts::FRAC_1_SQRT_2,
         ]);
         assert!((up[1] - 1.0).abs() < 1e-3, "{up:?}");
+    }
+
+    /// Found on a worn session of fast play (2026-12-07): the cameras saw a controller's
+    /// "up" 15 to 20 degrees and more off around long losses of its tracking. A swinging hand's
+    /// accelerometer reads near 1 g in directions far from gravity, and was followed.
+    #[test]
+    fn a_swinging_hands_accelerometer_does_not_move_up() {
+        let mut c = Controller::new(Hand::Right);
+        let mut seq = 0;
+        let mut feed = |c: &mut Controller, gyro: [i16; 3], accel: [i16; 3], n: u32| {
+            for _ in 0..n {
+                seq += 1;
+                c.ingest(&report([0; 3], 0, gyro, accel, seq * 50_000, seq))
+                    .unwrap();
+            }
+        };
+        feed(&mut c, [0; 3], [0, ONE_G, 0], 10);
+        // Three seconds turning fast about its own up, the accelerometer reading 1 g, 30
+        // degrees off gravity (as a swing's pull does).
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let pulled = [
+            (f32::from(ONE_G) * sin) as i16,
+            (f32::from(ONE_G) * cos) as i16,
+            0,
+        ];
+        feed(&mut c, [0, counts(5.0), 0], pulled, 180);
+        let up = c.orientation().rotate([0.0, 1.0, 0.0]);
+        assert!(
+            up[1] > 5f32.to_radians().cos(),
+            "up moved {:.1} degrees",
+            up[1].clamp(-1.0, 1.0).acos().to_degrees()
+        );
+        // At rest again, the accelerometer is gravity and is followed as before.
+        feed(&mut c, [0; 3], pulled, 240);
+        let up = c.orientation().rotate([sin, cos, 0.0]);
+        assert!(up[1] > 3f32.to_radians().cos(), "{up:?}");
+    }
+
+    /// A hard swing sampled every 15 ms, as Bluetooth on a Mac gives it: the turn between two
+    /// reports follows the curve through three, and the orientation after a second of swings
+    /// stays near what a millisecond's sampling gives. With the straight line between two
+    /// reports (before 2026-12-08, and with the reconstruction off) it drifts several times
+    /// as far: measured on a controller's recording, 0.62° against 0.17° in half a second.
+    #[test]
+    fn a_swing_between_reports_follows_the_curve_through_three() {
+        // The rate (rad/s) at a time: a wrist's flick, its axis turning as it goes.
+        let rate = |t: f32| -> Vec3 {
+            let swing = 25.0 * (t * 20.0).sin();
+            [
+                swing * (t * 7.0).cos(),
+                6.0 * (t * 13.0).sin(),
+                swing * (t * 7.0).sin(),
+            ]
+        };
+        // The truth: the same motion in steps of a tenth of a millisecond.
+        let mut truth = Quat::IDENTITY;
+        let fine = 1.0e-4f32;
+        for i in 0..10_000 {
+            let w = rate((i as f32 + 0.5) * fine);
+            truth = (truth * Quat::from_rotation_vector(crate::math::scale(w, fine))).normalized();
+        }
+        let run = |reconstruct: bool| -> f32 {
+            let mut c = Controller::new(Hand::Right);
+            c.set_reconstruction(reconstruct);
+            // Settled at rest, then a reading far from 1 g all along: gravity stays out of it.
+            c.ingest(&report([0; 3], 0, [0; 3], [0, ONE_G, 0], 0, 0))
+                .unwrap();
+            let start = c.orientation();
+            let steps = (1.0f32 / 0.015).round() as u32;
+            for i in 0..=steps {
+                let t = i as f32 * 1.0 / steps as f32;
+                let w = rate(t);
+                let ticks = 45_000 + (f64::from(t) * 3.0e6) as u32;
+                let gyro = [counts(w[0]), counts(w[1]), counts(w[2])];
+                c.ingest(&report([0; 3], 0, gyro, [0, ONE_G * 2, 0], ticks, i + 1))
+                    .unwrap();
+            }
+            (start.conjugate() * c.orientation())
+                .angle_to(truth)
+                .to_degrees()
+        };
+        let (curve, line) = (run(true), run(false));
+        assert!(curve < 0.5, "with the curve: {curve:.2} degrees off");
+        assert!(
+            line > 2.0 * curve,
+            "the straight line {line:.2}, the curve {curve:.2}"
+        );
     }
 
     #[test]

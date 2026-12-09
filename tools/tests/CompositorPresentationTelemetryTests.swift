@@ -38,6 +38,34 @@ private final class Capture: @unchecked Sendable { var values: [CompositorPresen
         stats.presented(f, atNs: start)
     }
     testRequire(capture.values.count == 2 && capture.values[1].refreshGaps == 0)
+    // A lost refresh is reported with the presents around it, the late one last, and what each
+    // spent where (worn session, 2026-12-07: a catch now and then, every lost refresh's own
+    // work on time, which only these timings could show).
+    final class Gaps: @unchecked Sendable { var values: [CompositorPresentationTelemetry.Gap] = [] }
+    let gaps = Gaps()
+    let told = CompositorPresentationTelemetry(window: 100, gap: { gaps.values.append($0) }) { _ in }
+    told.configure(epoch: 7, period: 0.01)
+    func step(_ id: UInt64, shownMs: Int64) {
+        let pulse = Int64(id) * 10_000_000
+        var f = CompositorPresentationTelemetry.Frame(epoch: 7, pulse: id, scene: id + 500, nativeSequence: 1,
+            generated: false, targetNs: pulse + 5_000_000, committedNs: pulse + 4_000_000, drawableWaitNs: 3_000_000)
+        f.pulseStartNs = pulse; f.beganNs = pulse + 500_000
+        told.gpu(f, startNs: pulse + 4_200_000, endNs: pulse + 5_700_000)
+        told.presented(f, atNs: shownMs * 1_000_000)
+    }
+    for id in 1...7 { step(UInt64(id), shownMs: Int64(id) * 10 + 20) }
+    testRequire(gaps.values.isEmpty, "no gap while every refresh shows a picture")
+    step(8, shownMs: 110) // a refresh late: 20 ms after the one before
+    testRequire(gaps.values.count == 1 && gaps.values[0].lost == 1 && gaps.values[0].epoch == 7)
+    let around = gaps.values[0].steps
+    testRequire(around.count == 5 && around.map(\.pulse) == [4, 5, 6, 7, 8], "the last five, oldest first")
+    let late = around[4], before = around[3]
+    testRequire(late.scene == 508 && late.interval == 20 && before.interval == 10)
+    testRequire(abs(late.pulseToAsk - 0.5) < 1e-9 && abs(late.drawableWait - 3) < 1e-9 && abs(late.encode - 0.5) < 1e-9)
+    testRequire(abs(late.gpuQueue - 0.2) < 1e-9 && abs(late.gpuWork - 1.5) < 1e-9)
+    testRequire(abs(late.commitToShown - 26) < 1e-9 && abs(before.commitToShown - 16) < 1e-9)
+    step(9, shownMs: 150) // three more lost
+    testRequire(gaps.values.count == 2 && gaps.values[1].lost == 3)
     testRequire(capture.values[1].generated == 3)
     print("PASS: actual presentation interval gaps, duplicates, epoch/rate retirement, independent GPU feedback and native/generated identities; no synthetic FPS/latency acceptance claim")
  }

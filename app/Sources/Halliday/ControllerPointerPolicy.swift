@@ -20,6 +20,22 @@ struct ControllerPointerPolicy {
         !gamePresenting && (intent == .explicitDesktopMouse || allowsAutomaticReclaim)
     }
 
+    /// How a Mac window's interaction ended: by the person's own mouse or keyboard (a click on
+    /// empty space, Control twice, Option+Esc), or by anything else (the watchdog, macOS
+    /// stopping the tap).
+    enum InteractionEnd { case desktopInput, other }
+
+    /// Whether Halliday takes the mouse and the keyboard back when a Mac window's interaction
+    /// ends, and as what. Ended by the person's own mouse or keyboard, it does, held controllers
+    /// or not: they are using the mouse. With Sense controllers connected it used to give both
+    /// up: the cursor went to the Mac's desktop and no key reached Halliday again (worn session,
+    /// 2026-12-07).
+    func reclaim(after end: InteractionEnd) -> CaptureIntent? {
+        guard !gamePresenting else { return nil }
+        if end == .desktopInput { return .explicitDesktopMouse }
+        return allowsAutomaticReclaim ? .automatic : nil
+    }
+
     func capturesMouse(for source: ClickSource) -> Bool { !gamePresenting && source == .desktopMouse }
 
     /// AppKit may deliver activation after the explicit preview click. That

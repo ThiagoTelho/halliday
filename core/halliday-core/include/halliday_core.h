@@ -180,6 +180,7 @@ typedef struct HallidayHandPair HallidayHandPair;
 HallidayHandPair *halliday_hand_pair_open(void);
 void halliday_hand_pair_close(HallidayHandPair *pair);
 void halliday_hand_pair_set_fisheyes(const HallidayHandPair *pair, bool on);
+void halliday_hand_pair_set_four_fisheyes(const HallidayHandPair *pair, bool on);
 bool halliday_hand_pair_set_fisheye_alignment(const HallidayHandPair *pair, const float *rotation);
 uint32_t halliday_hand_pair_update(const HallidayHandPair *pair, uint64_t exposure_ns,
     const float *head, const float *head_position, const float *controllers, uint32_t controller_mask,
@@ -247,6 +248,7 @@ bool halliday_sense_state_timed(const HallidaySense *sense, HallidaySenseState *
 bool halliday_sense_orientation_at(const HallidaySense *sense, int64_t exposure_host_ns, float *out);
 /* Writes the 48-byte feature report (id 0x08) that asks for about 133 reports a second, not 60. */
 void halliday_sense_polling_report(uint8_t *out);
+void halliday_sense_polling_report_with(uint8_t *out, uint16_t first, uint16_t second);
 /* Writes the 78-byte Bluetooth output report (id 0x31) that sets the tracking LEDs: phase 1
  * blinks (a pulse of period_id x 50 us every cycle_length thirds of a nanosecond, its middle at
  * cycle_position on the controller's clock, thirds of a microsecond), 5 is off. sequence and
@@ -267,10 +269,14 @@ void halliday_sense_recenter(const HallidaySense *sense, float yaw);
 
 /* The controller's place: the cameras' fixes (the room's frame, meters, at a host time in ns)
  * fused with its accelerometer, asked for at any moment. room_yaw: what the cameras add to the
- * controller's own heading, without which only the fixes are used. A null position in
+ * controller's own heading, without which only the fixes are used; room_lean: the lean they
+ * see on top of it (radians about the room's x and z). A null position in
  * place_fix forgets the place. halliday_sense_place writes three floats each and returns false
  * when the controller wasn't seen lately. */
+/* Whether the turn between two reports follows the curve through three (on at first). */
+void halliday_sense_set_reconstruction(const HallidaySense *sense, bool on);
 void halliday_sense_room_yaw(const HallidaySense *sense, float yaw);
+void halliday_sense_room_lean(const HallidaySense *sense, float x, float z);
 void halliday_sense_place_fix(const HallidaySense *sense, int64_t host_ns, const float *position);
 bool halliday_sense_place(const HallidaySense *sense, int64_t host_ns, float *position, float *velocity);
 
@@ -549,6 +555,39 @@ typedef struct {
 } HallidaySenseOutputFeedback;
 bool halliday_sense_output_feedback(uint16_t product_id, const uint8_t *bytes, size_t len,
                                    HallidaySenseOutputFeedback *out);
+
+/* --- The controllers' own Bluetooth adapter ---------------------------------------------- */
+
+/* An optional USB Bluetooth adapter driven by Halliday itself for the Sense controllers (the
+ * Mac's own Bluetooth holds two controllers at a report every 15 ms). What it tells the app
+ * comes through a sink, on the adapter's threads, one call at a time; the sink must not call
+ * back into the same adapter on that thread. kind: 1 an input report (its id first), 2 a
+ * controller connected, 3 disconnected, 4 a feature report's answer (id first), 5 the adapter
+ * is ready (one byte: 1 when its firmware was loaded just now), 6 it failed (UTF-8: why;
+ * nothing follows), 7 a log line (UTF-8), 8 a controller in pairing mode is being paired,
+ * 9 the paired controllers changed. hand: 0 left, 1 right, -1 none. */
+typedef struct HallidayAdapter HallidayAdapter;
+typedef void (*HallidayAdapterSink)(void *context, int32_t kind, int32_t hand,
+                                    const uint8_t *bytes, size_t len, int64_t host_ns);
+bool halliday_adapter_present(void);
+/* What is plugged in: 0 no USB Bluetooth adapter, 1 one Halliday drives, 2 a Bluetooth adapter it
+ * has no support for; its USB vendor and product are written for 1 and 2 (either may be NULL). */
+int32_t halliday_adapter_look(uint16_t *vendor, uint16_t *product);
+/* keys_path: where the paired controllers are kept (UTF-8, may be NULL). firmware, config: the
+ * adapter's firmware files, for one that needs them. NULL when no adapter can be taken. */
+HallidayAdapter *halliday_adapter_open(const char *keys_path, const uint8_t *firmware, size_t firmware_len,
+                                       const uint8_t *config, size_t config_len,
+                                       HallidayAdapterSink sink, void *context);
+/* Ends the controllers' links; no callback comes after it returns. */
+void halliday_adapter_close(HallidayAdapter *adapter);
+bool halliday_adapter_alive(const HallidayAdapter *adapter);
+bool halliday_adapter_output(const HallidayAdapter *adapter, int32_t hand, const uint8_t *bytes, size_t len);
+bool halliday_adapter_get_feature(const HallidayAdapter *adapter, int32_t hand, uint8_t id, uint16_t size);
+bool halliday_adapter_set_feature(const HallidayAdapter *adapter, int32_t hand, const uint8_t *bytes, size_t len);
+void halliday_adapter_set_pairing(const HallidayAdapter *adapter, bool on);
+/* Bit 0: the left controller is paired with the adapter; bit 1: the right. */
+uint32_t halliday_adapter_paired(const HallidayAdapter *adapter);
+void halliday_adapter_forget(const HallidayAdapter *adapter, int32_t hand);
 
 /* --- Android packages (Quest apps) ------------------------------------------------------- */
 
